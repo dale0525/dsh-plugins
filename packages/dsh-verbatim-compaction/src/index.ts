@@ -98,8 +98,20 @@ const DEFAULT_LLM_CALL_TIMEOUT_MS = 90_000
 const EXTRACTION_CACHE_MAX = 2000
 const CONDENSED_CACHE_MAX = 200
 
-/** Max characters kept per turn when extraction fails and prose falls back verbatim. */
-const FALLBACK_PROSE_MAX_CHARS = 3000
+/**
+ * Max characters kept per turn when extraction fails and prose falls back
+ * verbatim — after a retry of the failed extraction has also failed.
+ *
+ * A fallback turn is a turn the extraction could not describe, so its raw prose
+ * is all that survives into the digest. Capping that prose tightly keeps a run of
+ * failed turns from dominating the checkpoint: the one measured spike reached
+ * 62658 characters, 23.9% of it fallback prose from 10 turns at the old 3000-char
+ * cap. `clipHeadTail`'s output is `head + tail + marker` once `max` is exceeded,
+ * so the cap is only real if the head/tail split is lowered with it.
+ */
+export const FALLBACK_PROSE_MAX_CHARS = 900
+const FALLBACK_PROSE_HEAD_CHARS = 350
+const FALLBACK_PROSE_TAIL_CHARS = 450
 
 /** Old (non-latest) user messages longer than this are head+tail clipped to prevent paste bloat. */
 const OLD_USER_PASTE_MAX_CHARS = 2400
@@ -758,6 +770,22 @@ const TURNS_PER_CALL = 8
  * instead of falling straight into destructive body eviction.
  */
 export const CONDENSE_GROUP = 30
+
+/**
+ * Section count above which the oldest group is folded even while the digest
+ * still fits the budget.
+ *
+ * Without this gate the fold only ran on a budget overflow (an 80000-character
+ * digest), which on 71 measured real checkpoints triggered exactly zero times —
+ * so the extractive blocks, the part that actually grows (55.8% of checkpoint
+ * characters), were never bounded. Checkpoint length tracked section count
+ * closely (median 7 sections / 3229 chars; past 60 sections the checkpoints were
+ * the 22k–62k outliers). Folding one oldest group collapses that group's
+ * extraction blocks to a paragraph — the user's own lines are kept verbatim — for
+ * roughly 20k characters saved per fold, so two groups is where a checkpoint has
+ * enough finished work to be worth the one call while the newest stay verbatim.
+ */
+export const CONDENSE_SECTION_TRIGGER = 2 * CONDENSE_GROUP
 
 /**
  * Output tokens allowed for one condensation call.
@@ -1515,7 +1543,7 @@ function renderSection(
       if (parts.length > 0) lines.push(`### assistant\n${parts.join('\n')}`)
     } else {
       const rawBody = turn.assistant.join('\n')
-      const body = clipHeadTail(rawBody, FALLBACK_PROSE_MAX_CHARS, 1000, 1800)
+      const body = clipHeadTail(rawBody, FALLBACK_PROSE_MAX_CHARS, FALLBACK_PROSE_HEAD_CHARS, FALLBACK_PROSE_TAIL_CHARS)
       const answers = renderAnswers(turn, compactAnswerStem)
       const parts = [body, answers, turnOpenTasks].filter((part) => part.length > 0)
       if (parts.length > 0) lines.push(`### assistant\n${parts.join('\n')}`)
@@ -2421,13 +2449,32 @@ async function extractBatch(
   batch: readonly ExtractionSlot[],
   signal: AbortSignal | undefined,
   usageAcc?: UsageAccumulator,
+  retried = false,
 ): Promise<Map<string, Extraction>> {
   const out = new Map<string, Extraction>()
   const isAborted = (): boolean => signal?.aborted === true
   if (batch.length === 0 || isAborted()) return out
 
-  const attempt = await extractOnce(ctx, agent, batch, signal, usageAcc)
+  let attempt = await extractOnce(ctx, agent, batch, signal, usageAcc)
   if (attempt.transportError) return attempt.blocks
+
+  // A lone turn whose extraction came back empty is one step from falling back to
+  // verbatim prose, the lossiest outcome — so it gets one clean retry before that
+  // fallback. Bounded to a single retry, and skipped for a token-cap truncation
+  // (the same cap cannot yield a different answer) and for transport errors (a
+  // timeout or abort only fails again, and retrying it recurses into a storm —
+  // see the "call timeout does not trigger binary-split retry storm" regression).
+  if (
+    batch.length === 1
+    && attempt.blocks.size === 0
+    && !attempt.truncated
+    && !retried
+    && !isAborted()
+  ) {
+    retried = true
+    attempt = await extractOnce(ctx, agent, batch, signal, usageAcc)
+    if (attempt.transportError) return attempt.blocks
+  }
 
   const needsSplit = attempt.truncated || (attempt.blocks.size === 0 && batch.length > 1 && !isAborted())
   if (!needsSplit) {
@@ -2770,10 +2817,16 @@ export default class VerbatimCompactionEngine extends BasicCompactionEngine {
 
     // Check overflow against the *unclipped* digest. Measuring `renderDigest(source, budget, extracted)`
     // was always <= `budget * 4` because `renderDigest` clips to budget, making `condenseOldest` dead code.
+    //
+    // The fold also runs when the digest has grown past `CONDENSE_SECTION_TRIGGER`
+    // sections even if it still fits: an overflow-only gate left the extractive
+    // blocks (the part that actually accumulates) unbounded on every real
+    // checkpoint below 80000 characters, which was all of them.
     let condensed: ReadonlyMap<string, Condensed> | undefined
     const unclippedLength = renderDigest(source, Math.floor(Number.MAX_SAFE_INTEGER / 4), extracted).length
-    if (unclippedLength > budget * 4) {
-      condensed = await this.condenseOldest(source, extracted, agent, budget, signal, usageAcc)
+    const sectionCount = buildSections(source).length
+    if (unclippedLength > budget * 4 || sectionCount > CONDENSE_SECTION_TRIGGER) {
+      condensed = await this.condenseOldest(source, extracted, agent, budget, signal, usageAcc, unclippedLength > budget * 4)
     }
     // The fold path returns its digest whole, so it can still overflow when every
     // group has been folded and the user lines alone are too long. The budget is a
@@ -2803,7 +2856,9 @@ export default class VerbatimCompactionEngine extends BasicCompactionEngine {
   /**
    * Fold the oldest turns into condensed blocks until the digest fits.
    *
-   * Only reached when the unclipped plain digest overflows `budget`. The oldest
+   * Runs when the unclipped plain digest overflows `budget`, or when the session
+   * has simply grown past `CONDENSE_SECTION_TRIGGER` sections (`mustFit` false:
+   * fold the oldest group once to keep the extractive blocks bounded). The oldest
    * turns are the right ones to fold: they describe work already superseded, while
    * the newest are what the next request depends on.
    */
@@ -2814,6 +2869,7 @@ export default class VerbatimCompactionEngine extends BasicCompactionEngine {
     budget: number,
     signal: AbortSignal | undefined,
     usageAcc?: UsageAccumulator,
+    mustFit = true,
   ): Promise<ReadonlyMap<string, Condensed>> {
     const sections = withExtractions(buildSections(source), extracted)
     const budgetChars = budget * 4
@@ -2826,7 +2882,11 @@ export default class VerbatimCompactionEngine extends BasicCompactionEngine {
       const text = await this.condenseGroup(group, agent, signal, usageAcc)
       if (text === undefined) continue
       out.set(turnKey(start, 0), { text, covers: group.length })
-      if (renderDigest(source, budget, extracted, out).length <= budgetChars) return out
+      if (mustFit) {
+        if (renderDigest(source, budget, extracted, out).length <= budgetChars) return out
+      } else {
+        return out
+      }
     }
     return out
   }

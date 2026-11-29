@@ -28,8 +28,10 @@ patchFrom:
   # which reads the last user message's raw text; see the package README.
   - ../dsh-context-envelope
   # dsh-verbatim-compaction replaces the summarizer half of compaction-basic with
-  # a deterministic digest: prose verbatim, tool results as one-line pointers,
-  # reasoning never read, no model call. Its own row ships `disabled: true` and
+  # a deterministic digest: user prose verbatim, tool results as one-line
+  # pointers, reasoning never read. Assistant prose is condensed by one batched
+  # model extraction call per eight turns (not one full-span summary). Its own row
+  # ships `disabled: true` and
   # is NOT what activates it — the compaction backend lives inside each agent
   # preset's isolated `compaction` group, which a top-level row cannot serve.
   # Activation is a profile patch overriding each `preset-*` row; see the

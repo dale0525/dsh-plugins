@@ -10,6 +10,8 @@ import VerbatimCompactionEngine, {
   buildExtractionMaterial,
   buildSections,
   collectHints,
+  CONDENSE_SECTION_TRIGGER,
+  FALLBACK_PROSE_MAX_CHARS,
   foldGroupStarts,
   isExpandedTurn,
   parseExtraction,
@@ -307,7 +309,13 @@ test('fix 1c: general batch failure bisects to isolate bad turn and caps fallbac
     // Failing slot fell back with head + tail preserved and bounded length
     assert.ok(digest.includes('PROSE-HEAD-ANCHOR'))
     assert.ok(digest.includes('PROSE-TAIL-ANCHOR'))
-    assert.ok(digest.length < 4800, `expected capped fallback prose, got total digest len=${digest.length}`)
+    // The failing turn's 6000-char prose is capped to FALLBACK_PROSE_MAX_CHARS; the
+    // other three turns are short `ok-` blocks. Bound derived from the new cap
+    // rather than the old loose 4800.
+    assert.ok(
+      digest.length < FALLBACK_PROSE_MAX_CHARS + 1500,
+      `expected capped fallback prose, got total digest len=${digest.length}`,
+    )
   } finally {
     await h.stop()
   }
