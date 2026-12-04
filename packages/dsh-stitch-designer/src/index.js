@@ -40,7 +40,7 @@
 import { createCanvasClient } from './canvas.js';
 import { createStitchClient } from './stitch.js';
 import { createInvoker } from './conventions.js';
-import { SECTION_NAME, SECTION_ORDER, STITCH_GUIDANCE } from './guidance.js';
+import { SKILL_DESCRIPTION, SKILL_NAME, STITCH_GUIDANCE } from './guidance.js';
 import { createOutput, createToolDefinition, publicToolName, retryWithBackoff } from './tools.js';
 
 /**
@@ -233,6 +233,10 @@ export function apply(ctx) {
         disposers = [toolsets.register({
           name: TOOLSET_NAME,
           description: TOOLSET_DESCRIPTION,
+          // The rules travel with the load, not with the system prompt: an
+          // agent that never designs anything pays nothing for them, and the
+          // one that loads the Stitch tools reads them in the same result.
+          guidance: STITCH_GUIDANCE,
           tools: next,
         })];
         toolsCtx.logger.info(`stitch-designer: toolset ${TOOLSET_NAME} carries ${next.length} mcp__${SERVER_NAME}__* tools`);
@@ -278,22 +282,42 @@ export function apply(ctx) {
 
   // ------------------------------------------------------------- guidance
   // The design conventions that cannot be enforced are announced instead, the
-  // way this repository delivers every other non-computable rule. Read through
-  // `ctx.get` rather than `inject`: `inject` treats a service as REQUIRED and
-  // silently skips the whole plugin when it is missing, which would turn "no
-  // system prompt" into "no Stitch tools at all".
-  const systemPrompt = ctx.get('systemPrompt');
-  if (systemPrompt === undefined || systemPrompt === null) {
-    ctx.logger?.warn?.('stitch-designer: the systemPrompt service is unavailable; the design conventions were not announced.');
-    return;
-  }
-  ctx.effect(
-    () =>
-      systemPrompt.section({
-        name: SECTION_NAME,
-        order: SECTION_ORDER,
-        text: STITCH_GUIDANCE,
-      }),
-    'stitch-designer: design conventions',
-  );
+  // way this repository delivers every other non-computable rule. They are NOT
+  // a system-prompt section any more: that made every session in every
+  // repository pay ~1,100 characters for rules it would never act on.
+  //
+  // Two delivery paths, each covering a case the other misses:
+  //
+  //  - the toolset's `guidance` (above), read the moment an agent loads the
+  //    Stitch tools — the moment a screen gets commissioned;
+  //  - an embedded skill, for the work that never calls a Stitch tool:
+  //    implementing an already-exported `docs/design/<screenId>.html`.
+  //
+  // Read through a nested `ctx.inject` rather than the plugin-level `inject`,
+  // and rather than a one-shot `ctx.get`. `get` is strict about the provider's
+  // fiber being ACTIVE, and providers come up asynchronously — a service read
+  // once in `apply` can legitimately be `undefined` (the same race that left the
+  // Stitch tools unregistered on a cold start, see the note above). A nested
+  // `inject` waits for the provider and costs only the skill if it never comes:
+  // the plugin-level `inject` would instead skip the whole plugin, which is the
+  // "no skill registry means no Stitch tools at all" failure this file avoids
+  // everywhere else.
+  ctx.inject(['skills'], (skillsCtx) => {
+    const skills = skillsCtx.get('skills');
+    skillsCtx.effect(
+      () =>
+        skills.register({
+          name: SKILL_NAME,
+          description: SKILL_DESCRIPTION,
+          content: STITCH_GUIDANCE,
+          // Required, and not defaulted by the registry: `register()` fills in
+          // `invocation` and `provider` only, while `get()` validates `source`
+          // as a string. Omitting it registers a skill whose catalog entry
+          // exists and whose body cannot be loaded — measured 2026-12-04:
+          // `TypeError: loaded skill "stitch-design" source must be a string`.
+          source: 'runtime',
+        }),
+      'stitch-designer: stitch-design skill',
+    );
+  });
 }

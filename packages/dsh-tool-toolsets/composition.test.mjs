@@ -371,6 +371,59 @@ test('loading an adopted group returns lossless JSON even though it holds names 
   dispose();
 });
 
+test('a toolset that carries rules hands them to the agent at load, on every load', async () => {
+  // The rules govern how the tools are used, so they travel with the load
+  // result rather than sitting in the system prompt of every session that never
+  // touches these tools. A redundant load returns them again on purpose: a
+  // session that compacted its context would otherwise get the tools back
+  // without the rules that say how to use them.
+  const ctx = await host();
+  ctx.toolsets.register({
+    name: 'demo',
+    description: 'One demo tool carrying rules.',
+    guidance: 'Always call demoalpha before anything else.',
+    tools: [demo('demoalpha')],
+  });
+
+  const agent = mintAgent(ctx.toolsets);
+  const first = ctx.toolsets.activate(agent, 'demo');
+  assert.equal(first.guidance, 'Always call demoalpha before anything else.');
+
+  const second = ctx.toolsets.activate(agent, 'demo');
+  assert.equal(second.alreadyActive, true);
+  assert.equal(second.guidance, first.guidance, 'a redundant load still carries the rules');
+
+  // What the model actually reads: the guidance follows the tool list.
+  const tool = ctx.tools.get('get_tools', agent);
+  assert.ok(tool !== undefined, 'the catalog tool resolves for the agent');
+  const value = await tool.execute({ toolset: 'demo' }, { agent, signal: new AbortController().signal });
+  assert.equal(value.guidance, first.guidance, 'the rendered result carries the rules');
+  const text = tool.output.render({ toolset: 'demo' }, value).map((block) => block.text).join('\n');
+  assert.match(text, /Always call demoalpha before anything else\./);
+});
+
+test('a toolset with no rules reports none, and the load result stays lossless JSON', async () => {
+  // The absent case is the normal one, so it must not produce a `guidance: ""`
+  // that reads as "this toolset has empty rules" — nor an undefined value,
+  // which is not lossless JSON.
+  const ctx = await host();
+  ctx.toolsets.register({
+    name: 'demo',
+    description: 'One demo tool with no rules.',
+    tools: [demo('demoalpha')],
+  });
+
+  const agent = mintAgent(ctx.toolsets);
+  const result = ctx.toolsets.activate(agent, 'demo');
+  assert.ok(!('guidance' in result), 'a toolset without guidance must not report a guidance field');
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), result);
+
+  const tool = ctx.tools.get('get_tools', agent);
+  const executed = await tool.execute({ toolset: 'demo' }, { agent, signal: new AbortController().signal });
+  const text = tool.output.render({ toolset: 'demo' }, executed).map((block) => block.text).join('\n');
+  assert.doesNotMatch(text, /undefined/);
+});
+
 test('a group whose tools this host does not have is dropped, not advertised', async () => {
   // Measured on the isolated profile, 2026-11-18, which has no MCP-resource
   // plugin at all: `get_tools {toolset:"mcp_resources"}` answered "loaded, tools

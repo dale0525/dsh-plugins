@@ -77,6 +77,22 @@ test('a second toolset cannot reuse a name', () => {
   throwsMatching(() => validateToolset(toolset(), [toolset()]), 'is already registered');
 });
 
+test('guidance is optional, and a blank one is an authoring mistake worth rejecting', () => {
+  // A toolset with no rules at all is the normal case, so absence must stay
+  // legal. A whitespace-only string is the one shape that is not: it renders as
+  // an empty block in the load result and reads as a rendering bug.
+  assert.doesNotThrow(() => validateToolset(toolset(), []));
+  assert.doesNotThrow(() => validateToolset(toolset({ guidance: 'Call tap before swipe.' }), []));
+  throwsMatching(
+    () => validateToolset(toolset({ guidance: '   ' }), []),
+    'guidance must be a non-empty string when present',
+  );
+  throwsMatching(
+    () => validateToolset(toolset({ guidance: 42 }), []),
+    'guidance must be a non-empty string when present',
+  );
+});
+
 test('two toolsets cannot claim the same tool name', () => {
   // Cross-toolset uniqueness is what keeps "which one did the model load?"
   // answerable: a name that exists in two groups makes the catalog ambiguous.

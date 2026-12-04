@@ -153,6 +153,11 @@ test('the whole Stitch surface is one toolset, absent from the global list', asy
     registered.tools.some((tool) => tool.name === 'mcp__stitch__remove_screens_from_canvas'),
     'the local canvas tool travels with the group',
   );
+  // The conventions ride the load, not the system prompt: an agent that never
+  // designs anything must pay nothing for them, and the one that loads the
+  // group must get them in the same result.
+  assert.match(registered.guidance, /像素级还原/, 'the toolset carries the conventions');
+  assert.match(registered.guidance, /状态指示色/, 'including the functional-style carve-out');
 });
 
 test("loading the toolset puts the definitions in that agent's request only", async (t) => {

@@ -18,9 +18,10 @@ and the next request assembly picks them up.
 
 ## How it works
 
-- A plugin calls `ctx.toolsets.register({ name, description, tools })`. `name`
-  matches `^[a-z][a-z0-9_-]*$`; `description` is the model-facing "when to use
-  this" line; `tools` are complete `defineTool` definitions.
+- A plugin calls `ctx.toolsets.register({ name, description, tools, guidance? })`.
+  `name` matches `^[a-z][a-z0-9_-]*$`; `description` is the model-facing "when to
+  use this" line; `tools` are complete `defineTool` definitions; `guidance` is
+  optional prose — the rules for using those tools.
 - The plugin registers one global `get_tools` tool whose description is the
   catalog: one line per toolset (name, when-to-use, tool count). Registering or
   removing a toolset rebuilds the catalog.
@@ -30,6 +31,10 @@ and the next request assembly picks them up.
 - Loading a toolset twice in one agent is a no-op returning the current list.
 - Reviewing registration fails loud: bad name, empty tool list, a tool without
   `execute`, a name collision across toolsets, or the reserved name `get_tools`.
+- A toolset's `guidance` is returned in the load result, on every load. It is
+  the alternative to announcing usage rules in the system prompt: rules that
+  only matter once these tools are in play cost nothing until then, and a
+  session that reloaded after compacting its context gets them again.
 
 ## Consuming (other plugins in this repo)
 
@@ -43,6 +48,9 @@ export function apply(ctx) {
   ctx.toolsets.register({
     name: 'android',
     description: 'Operate a real Android phone over ADB — tap, swipe, screenshot.',
+    // Optional: the rules for using these tools, handed to the model when it
+    // loads the group. Omit when there are none.
+    guidance: 'Take a screenshot before every tap; ADB coordinates are physical pixels.',
     tools: [defineTool({ /* … */ })],
   });
 }

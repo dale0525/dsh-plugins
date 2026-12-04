@@ -271,6 +271,13 @@ export class ToolsetsService {
         // the lossless-JSON check. An empty string says the same thing legally.
         description: tool.description ?? '',
       })),
+      // Returned on every load, including a redundant one. The alternative —
+      // only on first activation — would be one branch shorter and one failure
+      // longer: a session that compacted its context and reloaded the toolset
+      // would get the tools back and silently lose the rules that govern them.
+      // The text is a few kilobytes and reloading is a no-op call, so the
+      // repetition is the cheap side.
+      ...(toolset.guidance === undefined ? {} : { guidance: toolset.guidance }),
     };
   }
 
@@ -329,6 +336,13 @@ export function buildGetToolsTool(deps) {
             required: true,
             description: 'True when the toolset was already loaded for this agent.',
           },
+          guidance: {
+            type: 'string',
+            // NOT required: most toolsets carry no rules, and a required-but-
+            // absent field is not lossless JSON — the failure that already cost
+            // this tool one call (see the `description` note below).
+            description: 'Rules for using these tools, when the toolset supplies any. Follow them.',
+          },
           tools: {
             type: 'array',
             required: true,
@@ -352,9 +366,15 @@ export function buildGetToolsTool(deps) {
       render: (_args, value) => [
         {
           type: 'text',
-          text: value.alreadyActive
-            ? `Toolset "${value.toolset}" was already loaded; its tools remain available. Tools (${value.tools.length}): ${value.tools.map((tool) => tool.name).join(', ')}`
-            : `Loaded toolset "${value.toolset}". Tools now in your list (${value.tools.length}): ${value.tools.map((tool) => tool.name).join(', ')}`,
+          text: [
+            value.alreadyActive
+              ? `Toolset "${value.toolset}" was already loaded; its tools remain available. Tools (${value.tools.length}): ${value.tools.map((tool) => tool.name).join(', ')}`
+              : `Loaded toolset "${value.toolset}". Tools now in your list (${value.tools.length}): ${value.tools.map((tool) => tool.name).join(', ')}`,
+            // The guidance rides the load result rather than the system prompt:
+            // it governs how these tools are used, so it belongs where the
+            // tools appear, and a toolset that is never loaded costs nothing.
+            ...(value.guidance === undefined ? [] : ['', value.guidance]),
+          ].join('\n'),
         },
       ],
     },

@@ -59,7 +59,7 @@ export function validateToolset(toolset, existing, mode = 'own') {
   if (typeof toolset !== 'object' || toolset === null) {
     throw new TypeError('toolsets.register: toolset must be an object');
   }
-  const { name, description, tools } = toolset;
+  const { name, description, tools, guidance } = toolset;
 
   if (typeof name !== 'string' || !TOOLSET_NAME_PATTERN.test(name) || name.length > MAX_TOOLSET_NAME) {
     throw new Error(
@@ -68,6 +68,14 @@ export function validateToolset(toolset, existing, mode = 'own') {
   }
   if (typeof description !== 'string' || description.trim() === '') {
     throw new Error(`toolsets.register(${name}): description must be a non-empty string`);
+  }
+  // `guidance` is optional prose the toolset hands the model at the moment it
+  // loads — the rules that govern how the tools are used. Checked for shape
+  // only: a whitespace-only string is the mistake worth catching here, because
+  // it would render as an empty block in the tool result and look like a
+  // rendering bug rather than an authoring one.
+  if (guidance !== undefined && (typeof guidance !== 'string' || guidance.trim() === '')) {
+    throw new Error(`toolsets.register(${name}): guidance must be a non-empty string when present`);
   }
   if (!Array.isArray(tools) || tools.length === 0) {
     throw new Error(`toolsets.register(${name}): tools must be a non-empty array`);
