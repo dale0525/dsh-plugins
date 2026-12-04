@@ -1,6 +1,6 @@
 {
   "name": "@logictan/dsh-plugins-all",
-  "version": "0.5.198",
+  "version": "0.5.199",
   "description": "DSH plugin aggregate bundle: one install for every plugin in this repo.",
   "license": "MIT",
   "type": "module",
@@ -38,9 +38,9 @@
     "@logictan/dsh-plugins-shared-client": "^0.1.1",
     "@logictan/dsh-reasoning-strip": "^0.1.1",
     "@logictan/dsh-ssh": "^0.1.4",
-    "@logictan/dsh-stitch-designer": "^2.1.5",
+    "@logictan/dsh-stitch-designer": "^2.1.6",
     "@logictan/dsh-todo-goal": "^0.1.0",
-    "@logictan/dsh-tool-toolsets": "^0.1.0",
+    "@logictan/dsh-tool-toolsets": "^0.1.1",
     "@logictan/dsh-verbatim-compaction": "^0.13.7",
     "@logictan/dsh-worktree-session": "^0.1.15"
   }
