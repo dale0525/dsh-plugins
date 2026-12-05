@@ -25,6 +25,7 @@ dsh plugin --profile web add @logictan/dsh-plugins-all@latest
 | `packages/<pkg>/upstream.json` | 仅 fork 有：该包的上游身份（`id` / `url` / `prefix`） |
 | `scripts/aggregate.mjs` | 由 `aggregate.yml` 生成聚合 patch 与 dependencies |
 | `scripts/publish.mjs` | 按依赖边推导发布顺序（子插件 → 聚合包）；`npm run publish:plan` 预览 |
+| `scripts/ci-publish.mjs` | CI 发布步骤的执行器：按依赖层发布、同层并发、逐包轮询 registry 到可解析；顺序与 `publish.mjs` 一致 |
 | `scripts/sync-upstream.mjs` | 上游同步的只读工具：`--list` 看各 fork 上游到哪、`--changed <id>` 看改了什么。同步本身手工做 |
 | `global-rules/` | 本机全局 `AGENTS.global.md` 与 `skills/` 源目录，通过软链挂载到 `~/.dsh/` |
 | `scripts/check-global-rules.mjs` | 校验 `global-rules/` 规范结构与链接完整性 |

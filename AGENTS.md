@@ -26,6 +26,7 @@ dsh-plugins/
 ├── scripts/
 │   ├── aggregate.mjs       # aggregate.yml → patch + deps
 │   ├── publish.mjs         # 按依赖边拓扑推导发布顺序（子插件 → 聚合包）
+│   ├── ci-publish.mjs      # 按依赖层发布（同层并发、轮询 registry 到可解析）；CI 发布步骤调用
 │   ├── sync-upstream.mjs   # 上游同步的只读工具（--list / --changed / --preflight）
 │   ├── check-global-rules.mjs  # 校验 global-rules/ 规范、断链与 public 仓库隐私守卫
 │   └── link-global-rules.mjs   # 备份并软链 ~/.dsh/AGENTS.md 与 ~/.dsh/skills/（支持 --check）

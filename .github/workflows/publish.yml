@@ -82,50 +82,16 @@ jobs:
           node scripts/publish.mjs
 
       # 顺序敏感：子插件必须先上线，聚合包才能解析到它的依赖版本。
-      # 逐包发布而非一次性，使某个包失败时能立刻定位，且不会发半个版本出去。
+      # scripts/ci-publish.mjs 按依赖分层发布：同一层内的包互不依赖，**并发**发布，
+      # 层与层之间串行。这是发布步骤的主要提速点——新版本要靠轮询 registry 直到可解析
+      # 才算上线（实测每包 100~130 秒，且 staged 的版本永远不可解析），把互不相关的等待
+      # 串起来纯属浪费关键路径时间。逐包判重与失败即停的语义与原 shell 循环一致：
+      # 任一包失败即整条 run 红，且已发布的包会被跳过（故 `gh run rerun --failed` 可安全续跑）。
       # 只允许两种发布来源：tag push，或 main 上的手动触发且显式 dry_run=false。
       # 否则任何分支的 workflow_dispatch 都能换取 OIDC 凭证直接发版。
-      - name: Publish packages in dependency order
+      - name: Publish packages in dependency-layer order
         if: ${{ github.event_name == 'push' || (github.ref == 'refs/heads/main' && !inputs.dry_run) }}
-        run: |
-          set -euo pipefail
-          node scripts/publish.mjs > /tmp/plan.txt
-          while IFS="$(printf '\t')" read -r dir name version; do
-            [ -n "$dir" ] || continue
-            echo "::group::publishing $name@$version"
-            if npm view "$name@$version" version >/dev/null 2>&1; then
-              echo "$name@$version already published -- skipping"
-            else
-              ( cd "$dir" && npm publish --access public )
-              # npm publish exits 0 for a STAGED publish too, so the exit code
-              # cannot tell a live release from one still awaiting approval.
-              # Poll the registry until the exact version resolves; a staged
-              # version never becomes visible, so this is the only real gate.
-              #
-              # 15 minutes, not 5: registry propagation outlasts the publish
-              # command by an unbounded margin. Measured 2026-09-24 (run
-              # 35973392248) -- @logictan/dsh-config-manager@0.1.66 became
-              # resolvable ~355s after the publish notice, while the old
-              # 5-minute window gave up at 306s and failed a healthy publish.
-              live=""
-              for _ in $(seq 1 60); do
-                if npm view "$name@$version" version --prefer-online >/dev/null 2>&1; then
-                  live=1
-                  break
-                fi
-                sleep 15
-              done
-              if [ -z "$live" ]; then
-                echo "::error::$name@$version is still not resolvable after 15 minutes."
-                echo "Usually a publish held for approval (staged): approve the"
-                echo "staged version, or turn staged publishing off for this"
-                echo "package, then re-run."
-                exit 1
-              fi
-              echo "$name@$version is live"
-            fi
-            echo "::endgroup::"
-          done < /tmp/plan.txt
+        run: node scripts/ci-publish.mjs
 
       # 用真值判定而非 == true：经 CLI/REST 触发时 inputs 是字符串 "true"，
       # 而 == 会两侧转数字（Number("true")=NaN），'true' == true 实为 false。
