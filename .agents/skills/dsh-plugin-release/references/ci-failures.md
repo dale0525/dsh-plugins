@@ -174,3 +174,12 @@
 
   验收必须**先删产物再跑**（`rm -rf lib && node --test tests/client.test.js`），否则又会用本机残留的
   `lib/` 假通过——这一步漏掉就等于没修。
+
+- **`Test` 步骤挂、本地全绿：测试 import 了宿主机器的绝对路径。** 症状与上一条
+  `ERR_MODULE_NOT_FOUND` 相同，但成因与修法相反——不是产物没构建，而是 import 写死了一个只在本机
+  存在的路径，例如 `import X from '/opt/homebrew/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-attachment-local/lib/index.js'`。
+  本机从宿主全局安装解析得到，Linux runner 上整个测试文件在加载期就崩（`✖ file`、位置 `1:1`、耗时几十毫秒，
+  且它的用例不计入逐条统计）。实测 v2.6.3（`packages/dsh-ux-audit/test/e2e.spec.mjs`，run 47548993495）。
+  修法：把这个包声明成 devDependency（版本与同族 `@deepseek-ai/*` 对齐、精确钉住，如 `0.2.1-rc.2`），
+  再按包名 import，让 runner 从 workspace 的 `node_modules` 解析——**不要**套用上一条「在测试里 build 产物」
+  的修法，那个救不了缺失的包。判据同上：`gh run view <id> --log-failed | grep ERR_MODULE_NOT_FOUND`。
