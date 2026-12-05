@@ -20,12 +20,13 @@ patchFrom:
   - ../dsh-goal-resume
   - ../dsh-force-rules
   - ../dsh-reasoning-strip
-  # dsh-context-envelope wraps the runtime-context and time-context notes in
+  # dsh-context-envelope wraps the harness notes and the subagent reports in
   # `<system-reminder>` before a request leaves the adapter boundary. A gateway
   # that decides a turn by the last user message *with words of the user's*
   # (magpie's `when="message ..."` and its intent classifier) then reads the
-  # user's ask instead of a timestamp. It cannot serve `when="last ..."`,
-  # which reads the last user message's raw text; see the package README.
+  # user's ask instead of a timestamp or a child agent's report. It cannot serve
+  # `when="last ..."`, which reads the last user message's raw text; see the
+  # package README.
   - ../dsh-context-envelope
   # dsh-verbatim-compaction replaces the summarizer half of compaction-basic with
   # a deterministic digest: user prose verbatim, tool results as one-line
