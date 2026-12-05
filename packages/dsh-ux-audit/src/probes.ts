@@ -23,53 +23,20 @@
  */
 import type { Page } from 'playwright-core'
 
-/** Severity of one finding; the report groups by it. */
-export type Severity = 'P0' | 'P1'
+import type {
+  ConsoleEvent,
+  Finding,
+  InconclusiveItem,
+  ProbeName,
+  ProbeReport,
+  Severity,
+} from './driver.js'
+import { PROBE_NAMES } from './driver.js'
 
-/**
- * One audit finding, as the report and the model both consume it.
- *
- * Spelled as a type alias rather than an interface on purpose: a tool value has
- * to satisfy `JsonValue`, and TypeScript gives a type alias an implicit index
- * signature while an interface gets none — an interface here fails to assign
- * with "Index signature for type 'string' is missing".
- */
-export type Finding = {
-  readonly probe: string
-  readonly severity: Severity
-  readonly title: string
-  readonly selector?: string
-  readonly detail: Record<string, string | number | boolean>
-}
-
-/** One check that could not reach a verdict, with the reason and how many. */
-export type Inconclusive = {
-  readonly probe: string
-  readonly reason: string
-  readonly count: number
-}
-
-/** Result of one probe run: findings plus what could not be decided. */
-export type ProbeReport = {
-  readonly findings: Finding[]
-  /** Elements or checks skipped for a stated reason, with the reason counted. */
-  readonly inconclusive: Inconclusive[]
-  /** Findings dropped by `maxFindings`, so a cut is never silent. */
-  readonly truncated: number
-}
-
-/** The probe names `ux_probe` accepts. */
-export const PROBE_NAMES = [
-  'overflow',
-  'truncation',
-  'overlap',
-  'contrast',
-  'focus',
-  'console',
-] as const
-
-/** One accepted probe name. */
-export type ProbeName = (typeof PROBE_NAMES)[number]
+export type { ConsoleEvent, Finding, ProbeName, ProbeReport, Severity }
+/** Kept as the local name for {@link InconclusiveItem}; the report and tests read it. */
+export type Inconclusive = InconclusiveItem
+export { PROBE_NAMES }
 
 /** Elements inspected per in-page pass; keeps a huge DOM from stalling the page. */
 const MAX_ELEMENTS = 120
@@ -339,13 +306,6 @@ export function compareFocusStyles(
     if (entry.style === focusedStyle && items.length < 20) items.push({ selector, text: entry.text })
   }
   return { items, skipped }
-}
-
-/** One console-level event captured for the run. */
-export type ConsoleEvent = {
-  readonly kind: 'error' | 'pageerror' | 'requestfailed'
-  readonly text: string
-  readonly url: string
 }
 
 /**
@@ -772,4 +732,239 @@ function blurredStylesScript(): { selector: string; style: string; text: string 
     })
   }
   return rows
+}
+
+/** Mobile/tablet viewports run `touch-target`; smaller targets than this (CSS px) are P1. */
+const TOUCH_TARGET_MIN = 44
+
+/**
+ * Scan interactive elements for touch targets smaller than {@link TOUCH_TARGET_MIN}.
+ *
+ * Only meaningful at mobile/tablet viewports. The one false positive the design
+ * has to avoid is an inline link inside a paragraph — `<p>… <a>服务条款</a> …</p>` —
+ * whose clickable box is the height of the text (measured 64×22), which no user
+ * intends as a touch button. The exemption is decided deterministically:
+ * the `<a>` itself is `display: inline`, is not inside a nav, and its nearest
+ * block ancestor carries more than 40 characters of text. A button-styled link
+ * (`inline-block`/`block`/`flex`) is not exempt.
+ *
+ * @param page - the live page.
+ * @returns findings for undersized interactive targets.
+ */
+export async function runTouchTargetProbe(page: Page): Promise<ProbeReport> {
+  const payload = await page.evaluate(touchTargetScript, { min: TOUCH_TARGET_MIN })
+  const findings: Finding[] = payload.small.map((item) => ({
+    probe: 'touch-target',
+    severity: 'P1',
+    title: '触控热区过小',
+    selector: item.selector,
+    detail: { width: item.width, height: item.height, min: TOUCH_TARGET_MIN, text: item.text },
+  }))
+  return { findings, inconclusive: [], truncated: 0 }
+}
+
+/**
+ * Measure WebView safe-area insets and find interactive elements that fall into them.
+ *
+ * Reads `env(safe-area-inset-*)` through a throwaway `position: fixed` node, then
+ * compares each visible interactive element against the unsafe bands the insets
+ * imply. A full-bleed container that spans the whole band is excluded, so only a
+ * control that genuinely sits under the notch/gesture bar is reported.
+ *
+ * When every inset is `0px` the probe cannot decide (the page may not be
+ * edge-to-edge, or the host container already padded it), and returns
+ * `inconclusive` rather than moving native `nonDecorInsets` into DOM coordinates,
+ * which would misreport against a WebView the native layout already avoided.
+ *
+ * @param page - the live page.
+ * @returns findings for controls in the unsafe area, or one inconclusive item.
+ */
+export async function runSafeAreaProbe(page: Page): Promise<ProbeReport> {
+  const payload = await page.evaluate(safeAreaScript, {})
+  if (payload.maxInset === 0) {
+    return {
+      findings: [],
+      inconclusive: [{
+        probe: 'safe-area',
+        reason: 'WebView env(safe-area-inset-*) 均为 0px（页面可能未开启 edge-to-edge / viewport-fit=cover，或宿主原生容器已做安全区避让）',
+        count: 1,
+      }],
+      truncated: 0,
+    }
+  }
+  const findings: Finding[] = payload.hits.map((hit) => ({
+    probe: 'safe-area',
+    severity: 'P1',
+    title: '交互元素进入 WebView 安全区外',
+    selector: hit.selector,
+    detail: {
+      edge: hit.edge,
+      insetPx: hit.insetPx,
+      rect: `[${hit.rect.x},${hit.rect.y} ${hit.rect.width}x${hit.rect.height}]`,
+      text: hit.text,
+    },
+  }))
+  return { findings, inconclusive: [], truncated: 0 }
+}
+
+/** In-page touch-target payload. */
+interface TouchTargetPayload {
+  readonly small: {
+    readonly selector: string
+    readonly width: number
+    readonly height: number
+    readonly text: string
+  }[]
+}
+
+/**
+ * In-page body for {@link runTouchTargetProbe}. Self-contained by contract.
+ *
+ * @param options - the minimum target size in CSS px.
+ * @returns the undersized interactive elements.
+ */
+function touchTargetScript(options: { min: number }): TouchTargetPayload {
+  const INTERACTIVE = 'a[href],button,input,select,textarea,[role="button"],[role="link"],[role="tab"],[tabindex]:not([tabindex="-1"])'
+  const selectorOf = (element: Element): string => {
+    const id = element.getAttribute('id')
+    if (id !== null && id !== '') return `#${id}`
+    const cls = element.getAttribute('class')
+    const first = cls === null ? '' : cls.trim().split(/\s+/)[0] ?? ''
+    const tag = element.tagName.toLowerCase()
+    return first === '' ? tag : `${tag}.${first}`
+  }
+  const visible = (element: Element): boolean => {
+    const rect = element.getBoundingClientRect()
+    if (rect.width < 1 || rect.height < 1) return false
+    const style = getComputedStyle(element)
+    return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0
+  }
+  const inlineLinkExempt = (element: Element): boolean => {
+    if (element.tagName.toLowerCase() !== 'a') return false
+    if (getComputedStyle(element).display !== 'inline') return false
+    if (element.closest('nav,[role="navigation"]') !== null) return false
+    let block: Element | null = element.parentElement
+    while (block !== null) {
+      if (getComputedStyle(block).display !== 'inline') break
+      block = block.parentElement
+    }
+    if (block === null) return false
+    const text = (block.textContent ?? '').replace(/\s+/g, ' ').trim()
+    return text.length > 40
+  }
+  const small: TouchTargetPayload['small'] = []
+  for (const element of Array.from(document.querySelectorAll(INTERACTIVE))) {
+    if (small.length >= 40) break
+    if (!visible(element)) continue
+    if (inlineLinkExempt(element)) continue
+    const rect = element.getBoundingClientRect()
+    if (rect.width < options.min || rect.height < options.min) {
+      small.push({
+        selector: selectorOf(element),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        text: (element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60),
+      })
+    }
+  }
+  return { small }
+}
+
+/** In-page safe-area payload. */
+interface SafeAreaPayload {
+  readonly top: number
+  readonly right: number
+  readonly bottom: number
+  readonly left: number
+  readonly maxInset: number
+  readonly hits: {
+    readonly selector: string
+    readonly edge: string
+    readonly insetPx: number
+    readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+    readonly text: string
+  }[]
+}
+
+/**
+ * In-page body for {@link runSafeAreaProbe}. Self-contained by contract.
+ *
+ * @param _options - unused; present so the signature matches other probe scripts.
+ * @returns the measured insets and the controls that fall into them.
+ */
+function safeAreaScript(_options: Record<string, never>): SafeAreaPayload {
+  const INTERACTIVE = 'a[href],button,input,select,textarea,[role="button"],[role="link"],[role="tab"],[tabindex]:not([tabindex="-1"])'
+  const selectorOf = (element: Element): string => {
+    const id = element.getAttribute('id')
+    if (id !== null && id !== '') return `#${id}`
+    const cls = element.getAttribute('class')
+    const first = cls === null ? '' : cls.trim().split(/\s+/)[0] ?? ''
+    const tag = element.tagName.toLowerCase()
+    return first === '' ? tag : `${tag}.${first}`
+  }
+
+  // Probe node: read the four insets, then remove it immediately.
+  const probe = document.createElement('div')
+  probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;'
+    + 'padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px);'
+  document.body.appendChild(probe)
+  const style = getComputedStyle(probe)
+  const top = Number.parseFloat(style.paddingTop) || 0
+  const right = Number.parseFloat(style.paddingRight) || 0
+  const bottom = Number.parseFloat(style.paddingBottom) || 0
+  const left = Number.parseFloat(style.paddingLeft) || 0
+  probe.remove()
+
+  const maxInset = Math.max(top, right, bottom, left)
+  const innerWidth = window.innerWidth
+  const innerHeight = window.innerHeight
+  const bands: { edge: string; insetPx: number; rect: { x: number; y: number; width: number; height: number } }[] = []
+  if (top > 0) bands.push({ edge: 'top', insetPx: top, rect: { x: 0, y: 0, width: innerWidth, height: top } })
+  if (bottom > 0) bands.push({ edge: 'bottom', insetPx: bottom, rect: { x: 0, y: innerHeight - bottom, width: innerWidth, height: bottom } })
+  if (left > 0) bands.push({ edge: 'left', insetPx: left, rect: { x: 0, y: 0, width: left, height: innerHeight } })
+  if (right > 0) bands.push({ edge: 'right', insetPx: right, rect: { x: innerWidth - right, y: 0, width: right, height: innerHeight } })
+
+  const hits: SafeAreaPayload['hits'] = []
+  const intersects = (
+    a: { x: number; y: number; width: number; height: number },
+    b: { x: number; y: number; width: number; height: number },
+  ): number => {
+    const w = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)
+    const h = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)
+    if (w <= 2 || h <= 2) return 0
+    return w * h
+  }
+  const covers = (
+    outer: { x: number; y: number; width: number; height: number },
+    inner: { x: number; y: number; width: number; height: number },
+  ): boolean =>
+    outer.x <= inner.x && outer.y <= inner.y
+    && outer.x + outer.width >= inner.x + inner.width
+    && outer.y + outer.height >= inner.y + inner.height
+
+  if (maxInset > 0) {
+    for (const element of Array.from(document.querySelectorAll(INTERACTIVE))) {
+      if (hits.length >= 40) break
+      const r = element.getBoundingClientRect()
+      if (r.width < 1 || r.height < 1) continue
+      if (r.height >= innerHeight * 0.9) continue
+      const style2 = getComputedStyle(element)
+      if (style2.visibility === 'hidden' || style2.display === 'none') continue
+      const rect = { x: r.x, y: r.y, width: r.width, height: r.height }
+      for (const band of bands) {
+        if (intersects(rect, band.rect) <= 0) continue
+        if (covers(rect, band.rect)) continue
+        hits.push({
+          selector: selectorOf(element),
+          edge: band.edge,
+          insetPx: Math.round(band.insetPx),
+          rect: { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) },
+          text: (element.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60),
+        })
+        break
+      }
+    }
+  }
+
+  return { top, right, bottom, left, maxInset, hits }
 }

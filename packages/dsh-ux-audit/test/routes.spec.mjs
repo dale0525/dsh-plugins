@@ -155,6 +155,8 @@ test('the report escapes a hostile page title and console message', async () => 
       {
         runId,
         url: 'https://example.test/"><script>alert(1)</script>',
+        targetType: 'web',
+        targetLabel: 'https://example.test/"><script>alert(1)</script>',
         viewport: '1440x900',
         findings: [{
           probe: 'console',
@@ -182,6 +184,24 @@ test('the report escapes a hostile page title and console message', async () => 
   }
 })
 
+test('a native report with a null url shows the label instead of an empty separator', async () => {
+  const root = join(tmpdir(), `ux-audit-native-${process.pid}`)
+  process.env.DSH_HOME = root
+  try {
+    const output = await writeReport(
+      { runId: '20260101000000-abcdef12', url: null, targetType: 'desktop', targetLabel: '计算器 · 计算器', viewport: '1280x900', findings: [], inconclusive: [], truncated: 0 },
+      200,
+    )
+    const html = await (await import('node:fs/promises')).readFile(output.reportPath, 'utf8')
+    assert.match(html, /平台 desktop/u)
+    assert.ok(html.includes('计算器 · 计算器'), 'the native label is the header target')
+    assert.ok(!html.includes('·  · '), 'no empty url separator is rendered')
+  } finally {
+    delete process.env.DSH_HOME
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('a report over the finding cap says how many were dropped', async () => {
   const root = join(tmpdir(), `ux-audit-cap-${process.pid}`)
   process.env.DSH_HOME = root
@@ -193,7 +213,7 @@ test('a report over the finding cap says how many were dropped', async () => {
       detail: {},
     }))
     const output = await writeReport(
-      { runId: '20260101000000-abcdef12', url: 'https://x.test', viewport: '1440x900', findings, inconclusive: [], truncated: 0 },
+      { runId: '20260101000000-abcdef12', url: 'https://x.test', targetType: 'web', targetLabel: 'https://x.test', viewport: '1440x900', findings, inconclusive: [], truncated: 0 },
       2,
     )
     assert.equal(output.truncated, 3)

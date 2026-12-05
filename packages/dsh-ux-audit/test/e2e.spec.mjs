@@ -20,7 +20,7 @@ import SkillRegistry from '@deepseek-ai/dsh-skill'
 import LocalAttachmentStore from '/opt/homebrew/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-attachment-local/lib/index.js'
 
 import { apply, name as pluginName, Config } from '../lib/index.js'
-import { resolveViewport } from '../lib/browser.js'
+import { resolveViewport } from '../lib/config.js'
 
 /** The page the audit runs against: bad on purpose, in known ways. */
 const PAGE = `<!DOCTYPE html>

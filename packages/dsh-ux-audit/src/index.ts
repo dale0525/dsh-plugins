@@ -22,10 +22,13 @@ import type {} from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-skill'
 import type {} from './logictan.js'
 
-import { BrowserSession } from './browser.js'
+import { AuditSession } from './session.js'
 import { Config } from './config.js'
 import { resolveConfig } from './config.js'
 import type { UxAuditConfig, UxAuditConfigRefs } from './config.js'
+import type { AuditDriver, OpenTarget } from './driver.js'
+import { PlaywrightDriver } from './drivers/playwright.js'
+import { makeNativeDriver } from './drivers/native.js'
 import { makeRoutes } from './routes.js'
 import { SKILL_CONTENT, SKILL_DESCRIPTION, SKILL_NAME } from './skill.js'
 import { createTools, TOOLSET_DESCRIPTION, TOOLSET_GUIDANCE, TOOLSET_NAME } from './tools.js'
@@ -61,6 +64,31 @@ interface LlmLike {
 }
 
 /**
+ * Build the driver for one target kind.
+ *
+ * `web`/`cdp` share the Playwright driver. `desktop`/`android`/`ios` are built by
+ * `makeNativeDriver`, which reads the `tools` service lazily so a missing
+ * `@logictan/dsh-desktop-agent` disables only the desktop path.
+ *
+ * @param target - what is being opened.
+ * @param config - live config accessor.
+ * @param ctx - the plugin context (for the tools service and logger).
+ * @param toolsService - lazy `ctx.get('tools')`.
+ * @returns the driver for the target.
+ */
+function makeDriver(
+  target: OpenTarget,
+  config: () => UxAuditConfig,
+  ctx: Context,
+  toolsService: () => unknown,
+): AuditDriver {
+  if (target.targetType === 'web' || target.targetType === 'cdp') {
+    return new PlaywrightDriver({ kind: target.targetType, config, logger: ctx.logger })
+  }
+  return makeNativeDriver(target.targetType, { config, logger: ctx.logger, tools: toolsService })
+}
+
+/**
  * Host plugin body.
  *
  * @param ctx - the plugin's context.
@@ -70,10 +98,15 @@ export function apply(ctx: Context, refs: UxAuditConfigRefs): void {
   // Every volatile field arrives as `{ get() }`; snapshot it fresh per use so a
   // settings edit takes effect without a remount.
   const config = (): UxAuditConfig => resolveConfig(refs)
-  const session = new BrowserSession(config, ctx.logger)
+  const toolsService = (): unknown => ctx.get('tools')
+  const session = new AuditSession(
+    config,
+    ctx.logger,
+    (target: OpenTarget): AuditDriver => makeDriver(target, config, ctx, toolsService),
+  )
   ctx.effect(() => () => {
     void session.dispose()
-  }, 'ux-audit: browser session')
+  }, 'ux-audit: audit session')
 
   ctx.inject(['toolsets', 'attachments', 'llm'], (toolsCtx) => {
     const toolsets = toolsCtx.toolsets

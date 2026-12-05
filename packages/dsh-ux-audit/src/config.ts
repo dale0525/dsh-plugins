@@ -22,7 +22,7 @@ export interface UxAuditConfig {
   /** Whether the audit browser window is shown. */
   headed: boolean
   /** Viewport `ux_open` uses when the call names none. */
-  defaultViewport: 'desktop' | 'mobile'
+  defaultViewport: 'desktop' | 'tablet' | 'mobile'
   /** Long edge a returned screenshot is scaled down to; never upscales. */
   targetLongEdge: number
   /** Idle seconds after which the browser context closes; `0` disables. */
@@ -31,6 +31,12 @@ export interface UxAuditConfig {
   maxFindings: number
   /** Days a run directory is kept; `0` disables pruning. */
   runRetentionDays: number
+  /** L2 cua-driver delivery mode: `background` does not steal focus. */
+  desktopDeliveryMode: 'background' | 'foreground'
+  /** Whether L2 may bring the audited window to the front. */
+  desktopAllowBringToFront: boolean
+  /** Android `adb` executable path; empty resolves from `PATH` at run time. */
+  adbPath: string
 }
 
 export const Config = Schema.object({
@@ -44,10 +50,10 @@ export const Config = Schema.object({
     .comment('显示浏览器窗口')
     .description('关闭时为无头模式，不抢焦点')
     .volatile(),
-  defaultViewport: Schema.union(['desktop', 'mobile'] as const)
+  defaultViewport: Schema.union(['desktop', 'tablet', 'mobile'] as const)
     .default('desktop')
     .comment('默认视口')
-    .description('desktop = 1440×900，mobile = 390×844')
+    .description('desktop = 1440×900，tablet = 768×1024，mobile = 390×844')
     .volatile(),
   targetLongEdge: Schema.number()
     .min(320)
@@ -77,6 +83,21 @@ export const Config = Schema.object({
     .default(7)
     .comment('产物保留天数')
     .description('过期运行目录会被清理；0 表示不清理')
+    .volatile(),
+  desktopDeliveryMode: Schema.union(['background', 'foreground'] as const)
+    .default('background')
+    .comment('桌面投递模式')
+    .description('原生桌面审计的窗口投递方式；background 不抢焦点，自绘应用需 foreground')
+    .volatile(),
+  desktopAllowBringToFront: Schema.boolean()
+    .default(false)
+    .comment('允许置顶桌面窗口')
+    .description('是否允许原生桌面审计把目标窗口提到前台；默认关闭以免抢用户焦点')
+    .volatile(),
+  adbPath: Schema.string()
+    .default('')
+    .comment('adb 路径')
+    .description('Android adb 可执行文件路径；留空从 PATH 自动查找')
     .volatile(),
 })
 
@@ -115,11 +136,46 @@ export function resolveConfig(refs: UxAuditConfigRefs): UxAuditConfig {
     idleTimeoutSec: refs.idleTimeoutSec.get(),
     maxFindings: refs.maxFindings.get(),
     runRetentionDays: refs.runRetentionDays.get(),
+    desktopDeliveryMode: refs.desktopDeliveryMode.get(),
+    desktopAllowBringToFront: refs.desktopAllowBringToFront.get(),
+    adbPath: refs.adbPath.get(),
   }
 }
 
 /** The viewport presets the plugin knows by name. */
 export const VIEWPORTS = {
   desktop: { width: 1440, height: 900 },
+  tablet: { width: 768, height: 1024 },
   mobile: { width: 390, height: 844 },
 } as const
+
+/** A viewport request, by preset name or explicit size. */
+export type ViewportRequest = 'desktop' | 'tablet' | 'mobile' | { readonly width: number; readonly height: number }
+
+/**
+ * Turn a viewport request into concrete pixels.
+ *
+ * @param request - preset name or explicit size.
+ * @returns the viewport size.
+ */
+export function resolveViewport(request: ViewportRequest): { width: number; height: number } {
+  if (request === 'desktop') return VIEWPORTS.desktop
+  if (request === 'tablet') return VIEWPORTS.tablet
+  if (request === 'mobile') return VIEWPORTS.mobile
+  return { width: Math.max(1, request.width), height: Math.max(1, request.height) }
+}
+
+/**
+ * Whether one viewport preset enables touch semantics.
+ *
+ * Only `mobile` and `tablet` do; `desktop` does not. This drives `hasTouch` at
+ * context creation and `setTouchEmulationEnabled` for an in-flow viewport switch.
+ *
+ * @param request - the requested viewport.
+ * @returns whether touch should be emulated.
+ */
+export function isTouchViewport(request: ViewportRequest): boolean {
+  if (request === 'mobile' || request === 'tablet') return true
+  if (request === 'desktop') return false
+  return false
+}

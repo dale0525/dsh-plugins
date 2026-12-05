@@ -16,12 +16,15 @@ import { join } from 'node:path'
 
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 
-import type { Finding, Severity } from './probes.js'
+import type { Finding, Severity } from './driver.js'
 
 /** What one `ux_report` call supplies. */
 export interface ReportInput {
   readonly runId: string
-  readonly url: string
+  /** Web/CDP carry a URL; native targets pass `null`, never an empty string. */
+  readonly url: string | null
+  readonly targetType: string
+  readonly targetLabel: string
   readonly viewport: string
   readonly findings: readonly Finding[]
   readonly inconclusive: readonly { readonly probe: string; readonly reason: string; readonly count: number }[]
@@ -192,7 +195,7 @@ dd{margin:0;word-break:break-word}
 </head>
 <body>
 <h1>UX 审计报告</h1>
-<p class="meta">运行 <code>${escapeHtml(input.runId)}</code> · ${escapeHtml(input.url)} · 视口 ${escapeHtml(input.viewport)}</p>
+<p class="meta">运行 <code>${escapeHtml(input.runId)}</code> · 平台 ${escapeHtml(input.targetType)} · ${headerTarget(input)} · 视口 ${escapeHtml(input.viewport)}</p>
 <p class="meta">P0 ${counts.P0} 条 · P1 ${counts.P1} 条</p>
 ${truncated}
 ${sections.join('\n')}
@@ -200,6 +203,21 @@ ${inconclusive}
 </body>
 </html>
 `
+}
+
+/**
+ * Render the target segment of the header.
+ *
+ * Web/CDP show the URL; a native target has no URL and shows its label (page
+ * application, window, or device/package) instead — never an empty `·  ·` gap.
+ *
+ * @param input - the report input.
+ * @returns escaped target markup fragment.
+ */
+function headerTarget(input: ReportInput): string {
+  const url = input.url
+  if (url === null || url === '') return escapeHtml(input.targetLabel)
+  return url === input.targetLabel ? escapeHtml(url) : `${escapeHtml(input.targetLabel)} · ${escapeHtml(url)}`
 }
 
 /**
