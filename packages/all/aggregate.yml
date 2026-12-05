@@ -86,6 +86,14 @@ patchFrom:
   # host's own tool groups (`adopt`) defers them instead of describing them, so
   # loading a group restores the real schema rather than a one-line summary.
   - ../dsh-tool-toolsets
+  # dsh-ux-audit registers the `ux_audit` toolset (eight ux_* tools), the
+  # `ux-critic` runtime skill and a report route. Its screenshots come back as
+  # image blocks for the CALLING model to judge, so it needs no VLM key of its
+  # own; the deterministic probes cover what a screenshot cannot (overflow,
+  # truncation, overlap, WCAG contrast, focus order, console errors, form stress).
+  # It drives the system Chrome through playwright-core, so no browser binary is
+  # downloaded, and its profile directory is separate from browser-agent's.
+  - ../dsh-ux-audit
   # dsh-lan-access serves the Web UI on one configurable port reachable from both
   # the LAN and 127.0.0.1, by binding the wildcard address itself and forwarding
   # to the host's own listener with the authority rewritten. That is the only
@@ -164,4 +172,5 @@ deps:
   # Plugins page), so the row carries no config. Its port must differ from the
   # host's own listener port, or loopback traffic would bypass the plugin's gate.
   - ../dsh-tool-toolsets
+  - ../dsh-ux-audit
   - ../dsh-lan-access
