@@ -100,6 +100,48 @@ export function resolvePublishPlan(root = REPO_ROOT) {
   return plan
 }
 
+/**
+ * Group the publish plan into dependency layers: every package sits one layer
+ * after the deepest layer of its workspace-internal dependencies. Within a layer
+ * no package depends on another, so the whole layer may be published at once --
+ * which is the point: the CI publish step polls the registry until each new
+ * version resolves, and serialising that multi-minute wait behind unrelated
+ * packages is most of the step's cost.
+ *
+ * The ordering guarantee is identical to resolvePublishPlan (flattening the
+ * layers yields the same sequence); only the concurrency opportunity is new.
+ */
+export function resolvePublishLevels(root = REPO_ROOT) {
+  const packages = readPackages(root)
+  const byName = new Map(packages.map((p) => [p.name, p]))
+  const depth = new Map()
+
+  const levelOf = (pkg, chain) => {
+    if (depth.has(pkg.name)) return depth.get(pkg.name)
+    if (chain.includes(pkg.name)) {
+      throw new Error('circular dependency among workspace packages: ' + [...chain, pkg.name].join(' -> '))
+    }
+    const nextChain = [...chain, pkg.name]
+    const internal = [...new Set([
+      ...Object.keys(pkg.dependencies),
+      ...Object.keys(pkg.peerDependencies ?? {}),
+    ])].filter((dep) => byName.has(dep))
+    // A leaf (no internal deps) is layer 0; a package sits one above the
+    // deepest dependency, exactly the nesting depth of the topological sort.
+    let level = 0
+    for (const dep of internal) level = Math.max(level, levelOf(byName.get(dep), nextChain) + 1)
+    depth.set(pkg.name, level)
+    return level
+  }
+
+  const levels = []
+  for (const pkg of [...packages].sort((a, b) => a.name.localeCompare(b.name))) {
+    const level = levelOf(pkg, [])
+    ;(levels[level] ??= []).push({ dir: pkg.dir, name: pkg.name, version: pkg.version })
+  }
+  return levels.filter((level) => level !== undefined)
+}
+
 function main(argv) {
   let plan
   try {
