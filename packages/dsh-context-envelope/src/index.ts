@@ -63,6 +63,13 @@ export const inject = ['llm']
  * host's convention: it carries no `form`/`sections`, because it is written
  * by a plugin rather than by a system-prompt section.
  *
+ * `subagent-settled` and `agent-message` are the two kinds the subagent
+ * runtime writes when a child reports back: a settlement notice and an
+ * explicit `send_message`, both user-role plain text. They are wrapped
+ * here for the same reason as the notes above — otherwise the gateway
+ * classifies the child's report as the user's ask and routes the next
+ * request to a different model than the one the session started with.
+ *
  * Three kinds are deliberately absent:
  * - `skill-catalog` and `agent-instructions` already arrive inside a
  *   `<system-reminder>` block; wrapping them again would nest the tag.
@@ -76,6 +83,8 @@ const NOTE_KINDS = new Set([
   'time-context',
   'force-rules',
   'plugin:openviking-memory',
+  'subagent-settled',
+  'agent-message',
 ])
 
 const OPEN = '<system-reminder>'

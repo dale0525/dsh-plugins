@@ -206,6 +206,22 @@ test("a subagent's own task is not wrapped: it is the child's ask", async () => 
   assert.equal(seen.messages[0], task)
 })
 
+test('a subagent-settled note is wrapped: it is the child report, not the ask', async () => {
+  const { llm, adapter } = await harness()
+  const settled = text('u1', 'subagent-settled', 'Background subagent 12ab finished and will do no further work unless you send it more.\n\nIts closing message:\nfixed the drift')
+  await drain(llm.stream(request([settled], 's15')))
+
+  assert.equal(adapter.seen.at(-1).messages[0].content[0].text, wrapped('Background subagent 12ab finished and will do no further work unless you send it more.\n\nIts closing message:\nfixed the drift'))
+})
+
+test('an agent-message note from send_message is wrapped too', async () => {
+  const { llm, adapter } = await harness()
+  const message = text('u1', 'agent-message', 'Agent 12ab sent a message: the report is ready')
+  await drain(llm.stream(request([message], 's16')))
+
+  assert.equal(adapter.seen.at(-1).messages[0].content[0].text, wrapped('Agent 12ab sent a message: the report is ready'))
+})
+
 test('a working-directory notice that opens the session stays bare', async () => {
   const { llm, adapter } = await harness()
   const notice = { role: 'user', content: [{ type: 'text', text: 'The working directory changed from "/a" to "/b".' }], id: 'u1', source: { kind: 'working-directory' } }

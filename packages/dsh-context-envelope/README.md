@@ -42,8 +42,14 @@
 - `time-context`（`@deepseek-ai/dsh-time-context` 的时间读数）
 - `plugin:openviking-memory`（记忆召回块）
 - `force-rules`（`@logictan/dsh-force-rules` 的每步嘀咕；该类在 0.4.10 已被上游删除，此处仅作防御性保留，不再有实际对象）
+- `subagent-settled`（子代理完成时 `@deepseek-ai/dsh-subagent` 生成的结算通知）
+- `agent-message`（子代理 `send_message` 主动回传的消息）
+
+前两类（运行时快照、时间读数）和记忆召回、子代理回传，都是**用户没说过、但模型必须读到**的 user 角色消息。不包壳时网关按最后一条 user 消息分流，就会拿这些注做路由判断。
 
 一个新建会话里只提了一个问题，magpie 曾数出 **12 轮**——提问 1 轮，其余全是这些注。包壳后新建会话是 **1 轮**。
+
+子代理回传同理：一次子代理结束后，root 的下一步请求若仍按裸文本分流，就会落到子代理报告的分类上（如「代码审核」），而不是用户最初的提问。包壳后分类器整块跳过回传，回退到真正的用户提问。
 
 三类刻意不动：
 
@@ -55,6 +61,8 @@
 v0.1.0 只包了 `runtime-context` / `time-context`。上线后实测一个新会话：`turn` 仍是 3 而不是 1，分类器读到的是记忆文本、判成「问题不明确」，之后每一步 `said` 全空。补上 `plugin:openviking-memory` 后新建会话才降到 1 轮。
 
 修的时候有个坑：子代理派单的初始任务也是 `source.kind === 'user'`，那是子会话自己的提问，**不能**包。它和用户提问的区别在 source 上——用户消息带 `rpcId`，子代理任务只有 `{kind:'user'}`。这也是本插件不碰 `user` 这个 kind 的第二个理由。
+
+子代理回传的两种 kind（`subagent-settled`、`agent-message`）不在此列：它们虽也是 `role: 'user'`，但 `source.kind` 不是 `user`，按 kind 精确识别即可包。
 
 消息里已有 `<system-reminder>` 开头的块不会重复包；文本中的 `</system-reminder>` 会被转义成 `<\/system-reminder>`，以免提前闭合、把注的剩余部分漏成"用户的话"。
 
