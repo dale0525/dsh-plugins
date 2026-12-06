@@ -209,6 +209,23 @@
     - id: goal-resume
       name: '@logictan/dsh-goal-resume'
 
+# from ../dsh-cross-session
+# dsh-cross-session bundle patch layer.
+#
+# One bare plugin row. The package has a host half only: it registers two model
+# tools and no client surface.
+#
+# Row id `cross-session` equals the host half's `export const name` in
+# src/index.js. Row-id uniqueness is checked by `pnpm run check:host`;
+# `aggregate.mjs --check` does not validate it.
+#
+# This plugin owns no configuration: the tool contract (create a peer session,
+# relay a message to one) is the rule it exists to enforce, so limits are
+# constants in the source rather than settings that can drift.
+- insert:
+    - id: cross-session
+      name: '@logictan/dsh-cross-session'
+
 # from ../dsh-force-rules
 # dsh-force-rules bundle patch layer.
 #

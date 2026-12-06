@@ -18,6 +18,12 @@ patchFrom:
   - ../dsh-better-reasoning-effort
   - ../dsh-todo-goal
   - ../dsh-goal-resume
+  # dsh-cross-session adds the two model tools that create a peer ordinary
+  # Session and relay a message to one. Agent Teams covers *sub*-sessions
+  # (`send_message` only reaches members of one subagent tree) and upstream's
+  # session_send_message only relays to a session that already exists, so
+  # neither reaches a peer top-level session a model started itself.
+  - ../dsh-cross-session
   - ../dsh-force-rules
   - ../dsh-reasoning-strip
   # dsh-context-envelope wraps the runtime-context and time-context notes in
@@ -121,6 +127,7 @@ deps:
   - ../dsh-better-reasoning-effort
   - ../dsh-todo-goal
   - ../dsh-goal-resume
+  - ../dsh-cross-session
   - ../dsh-force-rules
   - ../dsh-reasoning-strip
   # See the note in patchFrom: this plugin only changes what an adapter sends.

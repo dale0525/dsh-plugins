@@ -24,6 +24,7 @@
     "@logictan/dsh-browser-search": "^0.1.1",
     "@logictan/dsh-config-manager": "^0.1.86",
     "@logictan/dsh-context-envelope": "^0.1.2",
+    "@logictan/dsh-cross-session": "^0.1.0",
     "@logictan/dsh-desktop-agent": "^0.1.10",
     "@logictan/dsh-easyrewrite": "^2.7.7",
     "@logictan/dsh-fakeip-fetch": "^0.1.3",
