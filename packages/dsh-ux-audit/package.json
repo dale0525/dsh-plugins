@@ -1,6 +1,6 @@
 {
   "name": "@logictan/dsh-ux-audit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "DSH UI/UX audit: deterministic Playwright probes (overflow, truncation, overlap, contrast, focus, console, form stress) plus screenshots the calling model inspects itself. DSH UI/UX 自动化测试子插件。",
   "type": "module",
   "main": "lib/index.js",
