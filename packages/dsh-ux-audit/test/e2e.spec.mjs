@@ -351,6 +351,19 @@ test('end to end: ux_act drives a real form and ux_run_flow replays a multi-step
     assert.equal(failing.value.steps.length, 1, 'stopOnFailure must stop after the first failure')
     assert.match(String(failing.value.steps[0].reason), /这段文字页面上没有/u)
 
+    // Repeated captures in one run must not overwrite each other. Two identical
+    // screenshots and two identical clicks should each land on a distinct file.
+    const shotA = await run(byName, 'ux_screenshot', { runId })
+    const shotB = await run(byName, 'ux_screenshot', { runId })
+    assert.notEqual(shotA.value.shots[0].path, shotB.value.shots[0].path, 'repeated ux_screenshot must not reuse the same file')
+    const clickA = await run(byName, 'ux_act', { runId, action: 'click', target: '提交' })
+    const clickB = await run(byName, 'ux_act', { runId, action: 'click', target: '提交' })
+    assert.notEqual(clickA.value.shots[0].path, clickB.value.shots[0].path, 'repeated ux_act click must not overwrite the earlier shot')
+    for (const ref of [shotA.value.shots[0], shotB.value.shots[0], clickA.value.shots[0], clickB.value.shots[0]]) {
+      const bytes = await readFile(ref.path)
+      assert.ok(bytes.length > 0, `each captured file must exist and be non-empty: ${ref.path}`)
+    }
+
     await run(byName, 'ux_close', {})
   } finally {
     await ctx.fiber.dispose()

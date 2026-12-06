@@ -107,6 +107,14 @@ export type ElementRef = {
   readonly role: string
   readonly name: string
   readonly selector: string
+  /**
+   * Web/CDP only: a stable, unique locator for index addressing, distinct from
+   * `selector` (which is a readable but non-unique CSS-ish hint that may match
+   * several nodes). Set to an injected `[data-ux-idx="N"]`; when present it is
+   * what `ux_act` re-queries, so index clicks never fall through `.first()` to a
+   * same-class sibling.
+   */
+  readonly ref?: string
   /** Control rectangle, in the pixel space of the most recent screenshot. */
   readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
   /** L2 desktop cua-driver short-lived control token; stale after a re-read. */

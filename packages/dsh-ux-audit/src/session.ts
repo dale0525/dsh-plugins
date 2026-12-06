@@ -42,6 +42,8 @@ export interface AuditRun {
   tree: ElementSnapshot
   /** The last target descriptor, refreshed on open and after each action. */
   target: TargetDescriptor
+  /** Monotonic capture counter so repeated screenshot file stems never collide. */
+  shotSeq: number
 }
 
 /** A factory that builds a fresh driver for one target kind. */
@@ -128,6 +130,7 @@ export class AuditSession {
       elements: snapshot.elements,
       tree: snapshot,
       target: descriptor,
+      shotSeq: 0,
     }
     this.run = run
     this.logger.info(`ux-audit: opened ${target.targetType} as ${run.runId}`)
