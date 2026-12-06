@@ -9,6 +9,7 @@
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
 import { chromium } from 'playwright-core'
 
 import { runDomProbes, runFocusProbe, consoleFindings, attachConsoleListeners } from '../lib/probes.js'
@@ -232,5 +233,60 @@ test('console: a clean page produces no console findings', async () => {
     assert.equal(consoleFindings(events).length, 0)
   } finally {
     await browser.close()
+  }
+})
+
+test('dom scan: a defect beyond 2400 elements is still found (cap raised)', async () => {
+  // The in-page pass used to slice the DOM at 2400 elements while claiming it
+  // stopped at 120. A real page can exceed the old bound; a truncation defect
+  // sitting past it must still be scanned.
+  const filler = '<div>f</div>'.repeat(2500)
+  const body = '<style>.ell{width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}</style>'
+    + filler
+    + '<div class="ell">这一段很长的会被省略号截断的合法文案内容用来验证远端元素仍被扫描</div>'
+  const report = await withPage(body, (page) => runDomProbes(page, ['truncation']))
+  const found = report.findings.filter((finding) => finding.probe === 'truncation')
+  assert.equal(found.length, 1, `the far ellipsis element must be scanned; got ${JSON.stringify(report.findings)}`)
+})
+
+test('dom scan: a normal page is not falsely reported as truncated', async () => {
+  // Regression for "空引导页即截断为 inconclusive": a few-hundred-element page
+  // is fully inside the cap and must not raise a `dom` inconclusive.
+  const body = '<div>row</div>'.repeat(200)
+  const report = await withPage(body, (page) => runDomProbes(page, ['overflow']))
+  assert.equal(report.inconclusive.filter((item) => item.probe === 'dom').length, 0, 'a 200-element page is fully scanned')
+})
+
+test('console: a resource 404 carries the failing request URL, not the page URL', async () => {
+  // Regression: the 404 console finding only carried the page URL, so the model
+  // could see "404" but not which request failed.
+  const server = createServer((request, response) => {
+    if (request.url === '/missing.js') {
+      response.writeHead(404, { 'content-type': 'text/javascript' })
+      response.end('not found')
+      return
+    }
+    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    response.end('<!DOCTYPE html><html><body><script src="/missing.js"></script><p>hi</p></body></html>')
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address()
+  const pageUrl = `http://127.0.0.1:${port}/`
+  const browser = await chromium.launch({ channel: 'chrome', headless: true })
+  try {
+    const page = await browser.newPage()
+    const events = []
+    const detach = attachConsoleListeners(page, events)
+    await page.goto(pageUrl)
+    await page.waitForTimeout(400)
+    detach()
+    const findings = consoleFindings(events)
+    const notFound = findings.find((finding) => String(finding.detail?.url ?? '').includes('/missing.js'))
+    assert.ok(notFound, `expected a finding whose url is the failing request; got ${JSON.stringify(findings)}`)
+    assert.match(String(notFound.detail.message), /404/u)
+    assert.ok(!String(notFound.detail.url).endsWith('://127.0.0.1:' + port + '/'), 'the url must not be the bare page url')
+  } finally {
+    await browser.close()
+    await new Promise((resolve) => server.close(resolve))
   }
 })

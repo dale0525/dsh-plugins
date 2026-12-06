@@ -38,8 +38,8 @@ export type { ConsoleEvent, Finding, ProbeName, ProbeReport, Severity }
 export type Inconclusive = InconclusiveItem
 export { PROBE_NAMES }
 
-/** Elements inspected per in-page pass; keeps a huge DOM from stalling the page. */
-const MAX_ELEMENTS = 120
+/** DOM elements scanned per in-page pass; high enough that ordinary pages are fully covered. */
+const MAX_SCAN_ELEMENTS = 5000
 
 /** Sub-pixel tolerance: layout rounding alone must not report a defect. */
 const PIXEL_TOLERANCE = 2
@@ -86,6 +86,7 @@ interface DomProbePayload {
     readonly skipped: number
   }
   readonly inspected: number
+  readonly domTotal: number
 }
 
 /**
@@ -96,7 +97,7 @@ interface DomProbePayload {
  * @returns findings plus the counts of what was skipped.
  */
 export async function runDomProbes(page: Page, checks: readonly ProbeName[]): Promise<ProbeReport> {
-  const payload = await page.evaluate(domProbeScript, { maxElements: MAX_ELEMENTS, tolerance: PIXEL_TOLERANCE, overlapRatio: OVERLAP_RATIO })
+  const payload = await page.evaluate(domProbeScript, { maxElements: MAX_SCAN_ELEMENTS, tolerance: PIXEL_TOLERANCE, overlapRatio: OVERLAP_RATIO })
   const findings: Finding[] = []
   const inconclusive: { probe: string; reason: string; count: number }[] = []
 
@@ -178,10 +179,10 @@ export async function runDomProbes(page: Page, checks: readonly ProbeName[]): Pr
     }
   }
 
-  if (payload.inspected >= MAX_ELEMENTS) {
+  if (payload.domTotal > payload.inspected) {
     inconclusive.push({
       probe: 'dom',
-      reason: `只检查了前 ${MAX_ELEMENTS} 个元素，页面其余部分未覆盖`,
+      reason: `页面共有 ${payload.domTotal} 个 DOM 元素，仅检查了前 ${payload.inspected} 个，其余部分未覆盖`,
       count: 1,
     })
   }
@@ -316,10 +317,14 @@ export function compareFocusStyles(
  * @returns a detach function, which the session calls when the run ends.
  */
 export function attachConsoleListeners(page: Page, sink: ConsoleEvent[]): () => void {
-  const onConsole = (message: { type(): string; text(): string }) => {
+  const onConsole = (message: { type(): string; text(): string; location(): { url: string } }) => {
     if (message.type() !== 'error') return
     if (sink.length >= MAX_CONSOLE_EVENTS) return
-    sink.push({ kind: 'error', text: message.text(), url: page.url() })
+    // A browser console error such as a failed 404 load carries the *resource*
+    // URL in `location()`, which is what identifies the failing request; only
+    // fall back to the page URL when the location is empty.
+    const location = message.location()
+    sink.push({ kind: 'error', text: message.text(), url: location.url !== '' ? location.url : page.url() })
   }
   const onPageError = (error: Error) => {
     if (sink.length >= MAX_CONSOLE_EVENTS) return
@@ -351,19 +356,20 @@ export function attachConsoleListeners(page: Page, sink: ConsoleEvent[]): () => 
  * @returns one finding per distinct message, with an occurrence count.
  */
 export function consoleFindings(events: readonly ConsoleEvent[]): Finding[] {
-  const grouped = new Map<string, { count: number; kind: string }>()
+  const grouped = new Map<string, { count: number; kind: string; text: string; url: string }>()
   for (const event of events) {
-    const key = `${event.kind}: ${event.text}`
+    const key = `${event.kind}: ${event.text} @ ${event.url}`
     const seen = grouped.get(key)
-    grouped.set(key, { count: (seen?.count ?? 0) + 1, kind: event.kind })
+    if (seen !== undefined) seen.count += 1
+    else grouped.set(key, { count: 1, kind: event.kind, text: event.text, url: event.url })
   }
   const findings: Finding[] = []
-  for (const [key, value] of grouped) {
+  for (const value of grouped.values()) {
     findings.push({
       probe: 'console',
       severity: 'P1',
       title: value.kind === 'pageerror' ? '页面抛出未捕获异常' : '控制台报错',
-      detail: { message: key, occurrences: value.count },
+      detail: { message: value.text, url: value.url, occurrences: value.count },
     })
   }
   return findings
@@ -400,8 +406,10 @@ function domProbeScript(options: { maxElements: number; tolerance: number; overl
     return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0
   }
 
-  /** All elements in the document, capped so a huge DOM cannot stall the page. */
-  const all = Array.from(document.querySelectorAll('*')).slice(0, options.maxElements * 20)
+  /** All elements in the document, capped so a pathological DOM cannot stall the page. */
+  const nodes = document.querySelectorAll('*')
+  const domTotal = nodes.length
+  const all = Array.from(nodes).slice(0, options.maxElements)
 
   const docOverflow = document.documentElement.scrollWidth > document.documentElement.clientWidth + tolerance
   const clipped: DomProbePayload['overflow']['clipped'] = []
@@ -559,7 +567,8 @@ function domProbeScript(options: { maxElements: number; tolerance: number; overl
     truncation: { items: truncation },
     overlap: { pairs },
     contrast: { low, skipped },
-    inspected: Math.min(all.length, options.maxElements * 20),
+    inspected: all.length,
+    domTotal,
   }
 }
 

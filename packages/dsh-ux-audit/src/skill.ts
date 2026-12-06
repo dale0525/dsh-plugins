@@ -46,7 +46,7 @@ export const SKILL_CONTENT = `你是一位极其挑剔的资深产品设计师�
 ### Web / H5 / 套壳（\`web\` / \`cdp\`）
 1. \`ux_open({ targetType:'web', url, viewport:'desktop' })\` → \`ux_probe()\` → \`ux_screenshot({ fullPage:true })\`。
 2. 再切 \`viewport:'tablet'\` 与 \`'mobile'\` 各巡检一遍（\`hasTouch\` 生效，触控热区探针才可测）。
-3. \`web\` 端 7 类探针：overflow / truncation / overlap / contrast / focus / console / touch-target；\`cdp\` 在 Android WebView 模式下多 1 类 safe-area 共 8 类。
+3. \`web\` 端常驻 6 类探针：overflow / truncation / overlap / contrast / focus / console（desktop 视口即此集）；切到 tablet / mobile 触屏视口后 \`capabilities.probes\` 追加 touch-target（共 7 类）；\`cdp\` 在 Android WebView 模式下再多 1 类 safe-area。
 4. 三类表单压测 + 纯键盘 Tab/Enter/Esc 走查。
 
 ### 原生桌面（\`desktop\`）

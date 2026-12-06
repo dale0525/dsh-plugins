@@ -59,7 +59,7 @@ export const TOOLSET_DESCRIPTION =
 /** The rules handed to the model when it loads this group. */
 export const TOOLSET_GUIDANCE = [
   'Call ux_open first; it returns a runId and an element table. Default targetType is "web" (needs url); use "cdp", "desktop", "android" or "ios" for other surfaces.',
-  'Address elements by their index in that table, or by visible text, or (mobile/desktop) by screenshot pixel coordinates. A text match that hits several elements is an error on purpose — refine it rather than guessing.',
+  'Address elements by their index in that table, or by visible text, or by screenshot pixel coordinates via x/y (all platforms; click/hover — useful for canvas nodes and menu items with no unique text). An ambiguous text match falls back to a unique element-table match, otherwise it errors — refine it rather than guessing.',
   'ux_act refreshes the element table; indices from an older table may be stale.',
   'Probes the driver cannot decide come back under "inconclusive", never as a silent pass — judge those yourself from the screenshots.',
   'Screenshots come back as images so you can judge them yourself. If the current model cannot take images, they are written to disk and the path is returned instead.',
@@ -259,7 +259,8 @@ async function captureRun(
 ): Promise<ShotRef[]> {
   const options: DriverShotOptions = { fullPage, targetLongEdge: deps.config().targetLongEdge }
   const captured = await run.driver.screenshot(options, call)
-  const saved = await Promise.all(captured.shots.map((shot, index) => saveShot(deps, run, shot, `${label}-${index + 1}`)))
+  const seq = String((run.shotSeq += 1)).padStart(3, '0')
+  const saved = await Promise.all(captured.shots.map((shot, index) => saveShot(deps, run, shot, `${seq}-${label}-${index + 1}`)))
   const first = saved[0]
   if (first !== undefined) run.driver.syncShotFrame?.(first.width, first.height)
   return saved
@@ -467,8 +468,9 @@ function screenshotTool(deps: ToolDeps) {
           targetLongEdge: deps.config().targetLongEdge,
         }
         const captured = await active.driver.screenshot(options, call)
+        const seq = String((active.shotSeq += 1)).padStart(3, '0')
         const saved = await Promise.all(
-          captured.shots.map((shot, index) => saveShot(deps, active, shot, `shot-${index + 1}`)),
+          captured.shots.map((shot, index) => saveShot(deps, active, shot, `${seq}-shot-${index + 1}`)),
         )
         const first = saved[0]
         if (first !== undefined) active.driver.syncShotFrame?.(first.width, first.height)
@@ -540,7 +542,7 @@ function actTool(deps: ToolDeps) {
     description:
       'Perform one action on the target — click, fill, press a key, scroll, hover, hotkey, or swipe — then return '
       + 'the updated element table and a screenshot. Address the element by its index in the last element table, by '
-      + 'visible text, or (mobile/desktop) by screenshot pixel coordinates via x/y.',
+      + 'visible text, or by screenshot pixel coordinates via x/y (click/hover, any platform).',
     parameters: {
       runId: { type: 'string', description: 'Run to act on; defaults to the active run.' },
       action: {

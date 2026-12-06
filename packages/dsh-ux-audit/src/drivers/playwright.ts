@@ -70,14 +70,14 @@ import { checkExpectation as checkDomExpectation, performAction } from '../flow.
 
 const execFileP = promisify(execFile)
 
-/** The probe set the `web` driver can decide (no safe-area — that is端侧 only). */
+/** The base probe set the `web` driver can decide (no safe-area — that is端侧 only). */
 const WEB_PROBES: readonly ProbeName[] = [
-  'overflow', 'truncation', 'overlap', 'contrast', 'focus', 'console', 'touch-target',
+  'overflow', 'truncation', 'overlap', 'contrast', 'focus', 'console',
 ]
 
-/** The `cdp` set: the web set plus safe-area, but safe-area only in WebView mode. */
+/** The `cdp` set: the web set, plus safe-area in WebView mode. */
 const CDP_PROBES: readonly ProbeName[] = [
-  'overflow', 'truncation', 'overlap', 'contrast', 'focus', 'console', 'touch-target',
+  'overflow', 'truncation', 'overlap', 'contrast', 'focus', 'console',
 ]
 
 /**
@@ -100,7 +100,6 @@ export interface PlaywrightDriverOptions {
  */
 export class PlaywrightDriver implements AuditDriver {
   readonly kind: Extract<TargetKind, 'web' | 'cdp'>
-  readonly capabilities: DriverCapabilities
 
   private browser: Browser | undefined
   private context: BrowserContext | undefined
@@ -133,21 +132,34 @@ export class PlaywrightDriver implements AuditDriver {
 
   constructor(private readonly options: PlaywrightDriverOptions) {
     this.kind = options.kind
-    this.capabilities = {
+  }
+
+  /**
+   * The declared capabilities, recomputed live.
+   *
+   * A getter rather than a fixed field: the applicable probe set depends on the
+   * current viewport (`touch-target` only on touch viewports) and WebView mode
+   * (`safe-area` only there). A stale snapshot would let the tooling default to
+   * `touch-target` on a desktop run, which is the false-positive this fixes.
+   */
+  get capabilities(): DriverCapabilities {
+    return {
       fullPageScreenshot: true,
       clipScreenshot: true,
       viewportResize: true,
-      probes: WEB_PROBES,
+      probes: this.activeProbes(),
       actions: ['click', 'fill', 'press', 'scroll', 'hover', 'hotkey', 'swipe'],
       stressModes: ['rapid-click', 'long-input', 'empty-submit'],
       networkCounting: true,
     }
   }
 
-  /** The probe set in force, which grows by `safe-area` in WebView mode. */
+  /** The probe set in force: touch-target on touch viewports, safe-area in WebView mode. */
   private activeProbes(): readonly ProbeName[] {
-    if (this.kind === 'cdp' && this.webviewMode) return [...CDP_PROBES, 'safe-area']
-    return this.kind === 'cdp' ? CDP_PROBES : WEB_PROBES
+    const base: ProbeName[] = this.kind === 'cdp' ? [...CDP_PROBES] : [...WEB_PROBES]
+    if (this.touch) base.push('touch-target')
+    if (this.kind === 'cdp' && this.webviewMode) base.push('safe-area')
+    return base
   }
 
   async open(target: OpenTarget, options: OpenOptions, call: DriverCallContext): Promise<TargetDescriptor> {
@@ -267,6 +279,26 @@ export class PlaywrightDriver implements AuditDriver {
     this.shotHeight = height
   }
 
+  /**
+   * Map a screenshot-pixel point to viewport (CSS) pixels.
+   *
+   * Captures are scaled toward `targetLongEdge` (desktop 1440 is captured at
+   * 1280), so a point read off the returned image must be divided by that
+   * factor before it addresses the live page. With no frame synced yet the point
+   * is passed through unchanged.
+   *
+   * @param x - x in the most recent screenshot's pixels.
+   * @param y - y in the most recent screenshot's pixels.
+   * @returns the point in viewport pixels.
+   */
+  private pointToViewport(x: number, y: number): { x: number; y: number } {
+    const { width: vw, height: vh } = this.viewport
+    if (vw > 0 && vh > 0 && this.shotWidth > 0 && this.shotHeight > 0) {
+      return { x: Math.round((x * vw) / this.shotWidth), y: Math.round((y * vh) / this.shotHeight) }
+    }
+    return { x, y }
+  }
+
   async readElements(_call: DriverCallContext): Promise<ElementSnapshot> {
     const page = this.requirePage()
     const elements = await readElementTable(page)
@@ -286,9 +318,13 @@ export class PlaywrightDriver implements AuditDriver {
       inconclusive.push(...report.inconclusive)
     }
     if (checks.includes('touch-target')) {
-      const report = await runTouchTargetProbe(page)
-      findings.push(...report.findings)
-      inconclusive.push(...report.inconclusive)
+      if (this.touch) {
+        const report = await runTouchTargetProbe(page)
+        findings.push(...report.findings)
+        inconclusive.push(...report.inconclusive)
+      } else {
+        inconclusive.push({ probe: 'touch-target', reason: 'touch-target 探针仅在触屏视口（mobile/tablet）可用；desktop 视口不测量触控热区', count: 1 })
+      }
     }
     if (checks.includes('safe-area')) {
       if (this.kind === 'cdp' && this.webviewMode) {
@@ -342,6 +378,21 @@ export class PlaywrightDriver implements AuditDriver {
     const action = request.action
     if (action !== 'click' && action !== 'fill' && action !== 'press' && action !== 'scroll' && action !== 'hover') {
       throw new Error(`ux_audit: action "${action}" is not supported by the web driver.`)
+    }
+    // Coordinate fallback: a control drawn on a canvas or a same-text menu item
+    // has no stable text/selector to resolve, so click/hover accept x/y straight
+    // from the screenshot the model just looked at.
+    if (request.target === undefined && request.x !== undefined && request.y !== undefined && (action === 'click' || action === 'hover')) {
+      const before = await page.content()
+      const point = this.pointToViewport(request.x, request.y)
+      if (action === 'click') {
+        await page.mouse.click(point.x, point.y)
+      } else {
+        await page.mouse.move(point.x, point.y)
+      }
+      await this.refreshDescriptor()
+      const changed = action === 'click' ? (await page.content()) !== before : false
+      return { target: `${action}:(${request.x},${request.y})`, changed }
     }
     const result = await performAction(page, action, targetOf(request.target), request.value, elements)
     await this.refreshDescriptor()
@@ -669,6 +720,7 @@ interface RawElement {
   readonly role: string
   readonly name: string
   readonly selector: string
+  readonly ref: string
   readonly rect: { readonly x: number; readonly y: number; readonly width: number; readonly height: number }
 }
 
@@ -681,6 +733,11 @@ interface RawElement {
 function elementTableScript(options: { limit: number }): RawElement[] {
   const CANDIDATES = 'a[href],button,input,select,textarea,[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="menuitem"],[tabindex]:not([tabindex="-1"])'
   const rows: RawElement[] = []
+  // Monotonic per-page counter so every included element gets a stable, unique
+  // `data-ux-idx`. A fresh id each read means a node that later stops being a
+  // candidate keeps an older, different id instead of colliding with a new one.
+  const state = window as unknown as { __uxAuditSeq?: number }
+  let seq = state.__uxAuditSeq ?? 0
   for (const element of Array.from(document.querySelectorAll(CANDIDATES))) {
     if (rows.length >= options.limit) break
     const rect = element.getBoundingClientRect()
@@ -696,10 +753,13 @@ function elementTableScript(options: { limit: number }): RawElement[] {
     const label = element.getAttribute('aria-label')
       ?? element.getAttribute('placeholder')
       ?? (element.textContent ?? '').replace(/\s+/g, ' ').trim()
+    seq += 1
+    element.setAttribute('data-ux-idx', String(seq))
     rows.push({
       role,
       name: label.slice(0, 60),
       selector,
+      ref: `[data-ux-idx="${seq}"]`,
       rect: {
         x: Math.round(rect.x),
         y: Math.round(rect.y),
@@ -708,5 +768,6 @@ function elementTableScript(options: { limit: number }): RawElement[] {
       },
     })
   }
+  state.__uxAuditSeq = seq
   return rows
 }
