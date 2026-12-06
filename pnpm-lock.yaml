@@ -24,7 +24,7 @@ importers:
         specifier: ^0.5.13
         version: link:../dsh-better-reasoning-effort
       '@logictan/dsh-browser-agent':
-        specifier: ^0.2.7
+        specifier: ^0.2.8
         version: link:../dsh-browser-agent
       '@logictan/dsh-browser-search':
         specifier: ^0.1.1

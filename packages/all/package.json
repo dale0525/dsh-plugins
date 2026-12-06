@@ -1,6 +1,6 @@
 {
   "name": "@logictan/dsh-plugins-all",
-  "version": "0.5.202",
+  "version": "0.5.203",
   "description": "DSH plugin aggregate bundle: one install for every plugin in this repo.",
   "license": "MIT",
   "type": "module",
@@ -20,7 +20,7 @@
   ],
   "dependencies": {
     "@logictan/dsh-better-reasoning-effort": "^0.5.13",
-    "@logictan/dsh-browser-agent": "^0.2.7",
+    "@logictan/dsh-browser-agent": "^0.2.8",
     "@logictan/dsh-browser-search": "^0.1.1",
     "@logictan/dsh-config-manager": "^0.1.86",
     "@logictan/dsh-context-envelope": "^0.1.3",
