@@ -54,6 +54,15 @@
 - **registry 404 不等于未发布**：发布后短时间内查询会命中 CDN 缓存。核验时带
   `Cache-Control: no-cache` 与时间戳查询串，并以 npm 日志的 `PUT 200` / 退出码 0 为准。
 
+- **新包首发的成功码是 `PUT 202` + 「being processed」，不是 `PUT 200`**：npm 对全新包名返回
+  `Your package is being processed and may take a few minutes to become available.`，此后
+  `npm view`、`curl https://registry.npmjs.org/<scope>%2F<pkg>`、`npm view <pkg>@<ver> _npmUser`
+  会**全部 404 数分钟**（实测 2026-12-06 `@logictan/dsh-cross-session@0.1.0`：09:33 发布 exit 0，
+  09:38 才 GET 到 200，约 5 分钟）。**这不是失败，也不是 staged**——`npm stage list` 此时报
+  `No staged versions`，别据此去跳版本号重发（首发重发会撞 `E409`/`E404` 白耗一轮）。
+  正确动作：认 exit 0 + `PUT 202`，然后轮询 registry 到 200；拿到 200 再打 tag 走聚合包 CI，
+  否则 CI 的 `pnpm install --frozen-lockfile` 解析不到这个新依赖。
+
 - **上线了却装回旧版：`dsh plugin add` 会命中 pnpm 的本地元数据缓存，且 `@latest` 静默装旧版**。
   与上一条方向相反——这次是**客户端**读旧，registry 早已更新。实测 2026-11-08 发完
   `dsh-plugins-all@0.5.162` 后：`npm view` / `pnpm view` 都报 `0.5.162`，而
