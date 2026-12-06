@@ -10,7 +10,7 @@ import assert from 'node:assert/strict'
 
 import { computeScale, planFullPageSegments, readEncodedSize, HOST_MAX_EDGE, HOST_MAX_PIXELS, MAX_INLINE_IMAGES } from '../lib/shots.js'
 import { escapeHtml } from '../lib/report.js'
-import { resolveViewport } from '../lib/browser.js'
+import { resolveViewport } from '../lib/config.js'
 import { VIEWPORTS } from '../lib/config.js'
 
 test('desktop 1440x900 is scaled to the 1280 long edge, never above', () => {

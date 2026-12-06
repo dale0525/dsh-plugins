@@ -18,9 +18,8 @@
  */
 import type { Page, Request } from 'playwright-core'
 
-import type { Finding } from './probes.js'
+import type { ElementRef, Finding } from './driver.js'
 import { resolveTarget } from './flow.js'
-import type { ElementRef } from './browser.js'
 
 /** The three stress modes. */
 export type StressMode = 'rapid-click' | 'long-input' | 'empty-submit'

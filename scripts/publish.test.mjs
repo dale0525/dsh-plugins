@@ -12,7 +12,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { resolvePublishPlan, REPO_ROOT } from './publish.mjs'
+import { resolvePublishPlan, resolvePublishLevels, REPO_ROOT } from './publish.mjs'
 
 /** 造一棵最小 packages/ 树：{ '<dir>': { name, version, dependencies?, private? } } */
 async function fixture(spec) {
@@ -154,5 +154,83 @@ test('a cycle through peer edges is still reported', async () => {
   })
   try {
     assert.throws(() => resolvePublishPlan(root), /circular|cycle|循环/i)
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+// --- resolvePublishLevels：同一层的包互不依赖，可并发发布 ---
+
+test('真实仓库：每层包都晚于其所有 workspace 依赖的层，聚合包在最后一层', () => {
+  const levels = resolvePublishLevels(REPO_ROOT)
+  const levelOf = new Map()
+  levels.forEach((level, index) => { for (const p of level) levelOf.set(p.name, index) })
+
+  // 拓扑不变量：依赖方所在层严格晚于被依赖方。取任一包的 dependencies +
+  // peerDependencies 里属于本仓库的部分来核对。
+  for (const [index, level] of levels.entries()) {
+    for (const p of level) {
+      assert.equal(levelOf.get(p.name), index)
+      const manifest = JSON.parse(readFileSync(join(p.dir, 'package.json'), 'utf8'))
+      const internal = [
+        ...Object.keys(manifest.dependencies ?? {}),
+        ...Object.keys(manifest.peerDependencies ?? {}),
+      ].filter((dep) => levelOf.has(dep))
+      for (const dep of internal) {
+        assert.ok(levelOf.get(dep) < index, `${dep} 必须在 ${p.name} 之前的一层（或其更早）`)
+      }
+    }
+    // 层内按包名稳定排序，保证跨机器/多次运行顺序一致
+    const names = level.map((p) => p.name)
+    assert.deepEqual(names, [...names].sort((a, b) => a.localeCompare(b)))
+  }
+  assert.ok(levels.at(-1).some((p) => p.name === '@logictan/dsh-plugins-all'), '聚合包应在最后一层')
+})
+
+test('无依赖关系的多个包落在同一层（可并发）', async () => {
+  const root = await fixture({
+    a: { name: '@x/a', version: '1.0.0' },
+    b: { name: '@x/b', version: '1.0.0' },
+    c: { name: '@x/c', version: '1.0.0' },
+  })
+  try {
+    const levels = resolvePublishLevels(root)
+    assert.deepEqual(levels.map((l) => l.map((p) => p.name)), [['@x/a', '@x/b', '@x/c']])
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('依赖链分层：叶子层先，聚合包在其后一层', async () => {
+  // c → b → a：c 依赖 b，b 依赖 a
+  const root = await fixture({
+    a: { name: '@x/a', version: '1.0.0' },
+    b: { name: '@x/b', version: '1.0.0', dependencies: { '@x/a': '^1.0.0' } },
+    c: { name: '@x/c', version: '1.0.0', dependencies: { '@x/b': '^1.0.0' } },
+    d: { name: '@x/d', version: '1.0.0' },
+  })
+  try {
+    const names = resolvePublishLevels(root).map((l) => l.map((p) => p.name))
+    // a 与 d 无依赖 → 同层；b 依赖 a → 第二层；c 依赖 b → 第三层
+    assert.deepEqual(names, [['@x/a', '@x/d'], ['@x/b'], ['@x/c']])
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('peer 边同样决定层级（共享包在被消费者之前的一层）', async () => {
+  const root = await fixture({
+    consumer: { name: '@x/consumer', version: '1.0.0', peerDependencies: { '@x/shared': '^1.0.0' } },
+    shared: { name: '@x/shared', version: '1.0.0' },
+  })
+  try {
+    assert.deepEqual(
+      resolvePublishLevels(root).map((l) => l.map((p) => p.name)),
+      [['@x/shared'], ['@x/consumer']],
+    )
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+test('循环依赖 → resolvePublishLevels 也抛错', async () => {
+  const root = await fixture({
+    x: { name: '@x/x', version: '1.0.0', dependencies: { '@x/y': '^1.0.0' } },
+    y: { name: '@x/y', version: '1.0.0', dependencies: { '@x/x': '^1.0.0' } },
+  })
+  try {
+    assert.throws(() => resolvePublishLevels(root), /circular|cycle|循环/i)
   } finally { await rm(root, { recursive: true, force: true }) }
 })

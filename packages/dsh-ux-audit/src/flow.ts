@@ -1,5 +1,5 @@
 /**
- * The shared action layer: one locator strategy, one probe runner, two callers.
+ * The shared action layer: one locator strategy and one probe runner for web.
  *
  * `ux_act` (explore) and `ux_run_flow` (replay) differ only in who chooses the
  * next step. Keeping them on one executor is what makes a replayed flow
@@ -13,22 +13,24 @@
  * would attribute a defect to the wrong component. So the count is checked
  * first, and the error names every candidate.
  *
+ * This module only drives a DOM `Page`. Non-DOM drivers build their own locator
+ * logic; the shared types (action/expectation/step outcome) live in `driver.ts`
+ * so both sides agree on the shape.
+ *
  * @module @logictan/dsh-ux-audit/flow
  */
 import type { Page } from 'playwright-core'
 
-import type { ElementRef } from './browser.js'
-import { runDomProbes, runFocusProbe } from './probes.js'
-import type { Finding, ProbeName, ProbeReport } from './probes.js'
+import type {
+  ActionResult,
+  ElementRef,
+  Expectation,
+  Finding,
+  ProbeName,
+  ProbeReport,
+} from './driver.js'
 
-/** One action a flow step or a direct `ux_act` call can perform. */
-export type ActionName = 'click' | 'fill' | 'press' | 'scroll' | 'hover'
-
-/** What one action resolved to and what changed. */
-export interface ActionResult {
-  readonly target: string
-  readonly changed: boolean
-}
+export type { ActionResult, Expectation }
 
 /** How a target was addressed. */
 export type TargetRef = number | string
@@ -97,7 +99,7 @@ function ambiguity(target: string, count: number, strategy: string): Error {
 }
 
 /**
- * Perform one action and report whether the page responded.
+ * Perform one DOM action and report whether the page responded.
  *
  * @param page - the live page.
  * @param action - the action to take.
@@ -108,7 +110,7 @@ function ambiguity(target: string, count: number, strategy: string): Error {
  */
 export async function performAction(
   page: Page,
-  action: ActionName,
+  action: 'click' | 'fill' | 'press' | 'scroll' | 'hover',
   target: TargetRef | undefined,
   value: string | undefined,
   elements: readonly ElementRef[],
@@ -142,89 +144,6 @@ export async function performAction(
 }
 
 /**
- * Run the requested probes against the current page state.
- *
- * `console` reads the run's accumulated events rather than the page; every
- * other probe evaluates in the page or drives the keyboard.
- *
- * @param page - the live page.
- * @param checks - the probes to run.
- * @param consoleFindings - the console findings already derived for this run.
- * @returns findings plus what could not be decided.
- */
-export async function runProbes(
-  page: Page,
-  checks: readonly ProbeName[],
-  consoleFindings: readonly Finding[],
-): Promise<ProbeReport> {
-  const findings: Finding[] = []
-  const inconclusive: { probe: string; reason: string; count: number }[] = []
-  let sequence: readonly string[] | undefined
-
-  const domChecks = checks.filter((check) => check !== 'focus' && check !== 'console')
-  if (domChecks.length > 0) {
-    const report = await runDomProbes(page, domChecks)
-    findings.push(...report.findings)
-    inconclusive.push(...report.inconclusive)
-  }
-  if (checks.includes('focus')) {
-    const report = await runFocusProbe(page)
-    findings.push(...report.findings)
-    inconclusive.push(...report.inconclusive)
-    sequence = report.sequence
-  }
-  if (checks.includes('console')) {
-    findings.push(...consoleFindings)
-  }
-
-  return {
-    findings,
-    inconclusive: sequence === undefined
-      ? inconclusive
-      : [...inconclusive, { probe: 'focus', reason: `Tab 序列：${sequence.join(' → ')}`, count: 1 }],
-    truncated: 0,
-  }
-}
-
-/** One step of a replayable flow. */
-export type FlowStep = {
-  readonly name: string
-  readonly action: 'goto' | 'viewport' | ActionName | 'wait' | 'assert'
-  readonly url?: string
-  readonly viewport?: 'desktop' | 'mobile' | { readonly width: number; readonly height: number }
-  readonly target?: string | number
-  readonly value?: string
-  readonly key?: string
-  readonly ms?: number
-  readonly expect?: Expectation
-  readonly probe?: readonly ProbeName[]
-  readonly screenshot?: 'none' | 'viewport' | 'full'
-}
-
-/** A post-condition a step must satisfy. */
-export type Expectation = {
-  readonly visible?: string
-  readonly text?: string
-  readonly url?: string
-  readonly noError?: boolean
-}
-
-/**
- * What one executed step produced.
- *
- * A type alias, not an interface: the value travels inside a tool result and
- * must satisfy `JsonValue`.
- */
-export type StepOutcome = {
-  readonly index: number
-  readonly name: string
-  readonly ok: boolean
-  readonly findings: Finding[]
-  readonly shotPaths: string[]
-  readonly reason?: string
-}
-
-/**
  * Check one expectation against the page.
  *
  * @param page - the live page.
@@ -254,4 +173,42 @@ export async function checkExpectation(
     return `expected no console errors, but ${consoleErrorCount} occurred`
   }
   return undefined
+}
+
+/** One step of a replayable flow. */
+export type FlowStep = {
+  readonly name: string
+  readonly action: 'goto' | 'viewport' | 'click' | 'fill' | 'press' | 'scroll' | 'hover' | 'hotkey' | 'swipe' | 'rotate' | 'wait' | 'assert'
+  readonly url?: string
+  readonly viewport?: 'desktop' | 'tablet' | 'mobile' | { readonly width: number; readonly height: number }
+  readonly target?: string | number
+  readonly value?: string
+  readonly key?: string
+  readonly keys?: readonly string[]
+  readonly x?: number
+  readonly y?: number
+  readonly direction?: 'up' | 'down' | 'left' | 'right'
+  readonly amount?: number
+  readonly durationMs?: number
+  readonly ms?: number
+  readonly expect?: Expectation
+  readonly probe?: readonly ProbeName[]
+  readonly screenshot?: 'none' | 'viewport' | 'full'
+  readonly refreshTree?: boolean
+}
+
+/**
+ * What one executed step produced.
+ *
+ * A type alias, not an interface: the value travels inside a tool result and
+ * must satisfy `JsonValue`.
+ */
+export type StepOutcome = {
+  readonly index: number
+  readonly name: string
+  readonly ok: boolean
+  readonly findings: Finding[]
+  readonly inconclusive: { probe: string; reason: string; count: number }[]
+  readonly shotPaths: string[]
+  readonly reason?: string
 }

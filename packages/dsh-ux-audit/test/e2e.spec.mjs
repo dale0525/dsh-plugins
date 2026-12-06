@@ -17,10 +17,10 @@ import { tmpdir } from 'node:os'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolsetsService } from '@logictan/dsh-tool-toolsets'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
-import LocalAttachmentStore from '/opt/homebrew/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-attachment-local/lib/index.js'
+import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
 
 import { apply, name as pluginName, Config } from '../lib/index.js'
-import { resolveViewport } from '../lib/browser.js'
+import { resolveViewport } from '../lib/config.js'
 
 /** The page the audit runs against: bad on purpose, in known ways. */
 const PAGE = `<!DOCTYPE html>
