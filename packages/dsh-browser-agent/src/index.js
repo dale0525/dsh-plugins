@@ -138,8 +138,19 @@ export function apply(ctx, config) {
       const browser = await attach(current.cdpEndpoint);
       let page;
       try {
-        page = await runPage(browser);
-        return await run({
+        page = await runPage(browser, current.cdpEndpoint);
+        // A run drives a page whose renderer can die mid-way; surface that as a
+        // named crash instead of whatever a later evaluate happens to throw.
+        const crashed = new Promise((_, reject) => {
+          page.once('crash', () =>
+            reject(
+              new Error(
+                'browser_agent: the page crashed during the run — its renderer process died. Restart this Chrome instance and retry.',
+              ),
+            ),
+          );
+        });
+        const running = run({
           url: args.url,
           goal: args.goal,
           page,
@@ -153,6 +164,10 @@ export function apply(ctx, config) {
           },
           signal: exec.signal,
         });
+        // When the crash wins the race the run promise is still live; keep its
+        // eventual rejection from surfacing as unhandled.
+        running.catch(() => {});
+        return await Promise.race([running, crashed]);
       } finally {
         // Close the page this run opened — it is ours, and leaving it behind
         // would fill the user's window with one tab per run. Then disconnect,

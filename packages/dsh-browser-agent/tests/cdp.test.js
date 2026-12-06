@@ -19,7 +19,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { runPage } from '../src/cdp.js';
+import { formatDiagnosis, runPage } from '../src/cdp.js';
 
 /** A browser whose single context exposes the given pages. */
 function fakeBrowser(pages) {
@@ -67,4 +67,76 @@ test('opens a page even when the profile has none', async () => {
 
 test('reports a browser that exposes no context', async () => {
   await assert.rejects(() => runPage({ contexts: () => [] }), /no browser context/);
+});
+
+// A probe result shaped exactly as `diagnoseCdp` builds it. The verdict must
+// route the reader to the real cause: the start command belongs to an
+// unreachable endpoint ONLY, never to a handshake or a dead-renderer failure.
+function healthyProbe() {
+  return {
+    http: 'ok',
+    browserString: 'Chrome/140.0.0.0',
+    ws: 'ok',
+    browser: 'ok',
+    pages: [{ targetId: 'A', url: 'https://a.test/', title: 'A', ok: true, readyState: 'complete' }],
+  };
+}
+
+test('an unreachable endpoint gets the start command, because that is the actual cause', () => {
+  const text = formatDiagnosis({ http: 'error', error: 'connect ECONNREFUSED 127.0.0.1:9222' });
+  assert.match(text, /not listening/);
+  assert.match(text, /--remote-debugging-port=9222/);
+});
+
+test('a WebSocket handshake failure does not blame the start command', () => {
+  const text = formatDiagnosis({
+    http: 'ok',
+    browserString: 'Chrome/140',
+    ws: 'error',
+    error: 'WebSocket error during open',
+  });
+  assert.match(text, /WebSocket handshake failed/);
+  assert.doesNotMatch(text, /--remote-debugging-port/);
+});
+
+test('a hung browser main process is reported as a hang, not a start mistake', () => {
+  const text = formatDiagnosis({
+    http: 'ok',
+    browserString: 'Chrome/140',
+    ws: 'ok',
+    browser: 'error',
+    error: 'Browser.getVersion did not respond within 1500ms',
+  });
+  assert.match(text, /hung/);
+  assert.doesNotMatch(text, /--remote-debugging-port/);
+});
+
+test('a dead tab renderer is named and the timeout advice is refused', () => {
+  const text = formatDiagnosis({
+    http: 'ok',
+    browserString: 'Chrome/140',
+    ws: 'ok',
+    browser: 'ok',
+    pages: [
+      { targetId: 'A', url: 'https://a.test/', title: 'A', ok: true, readyState: 'complete' },
+      { targetId: 'B', url: 'about:blank', title: '', ok: false, error: 'Runtime.evaluate did not respond within 1500ms' },
+    ],
+  });
+  assert.match(text, /Non-responsive tab\(s\): about:blank \[B\]/);
+  assert.match(text, /raising the timeout will not help/);
+  assert.match(text, /readyState=complete/);
+  assert.doesNotMatch(text, /--remote-debugging-port/);
+});
+
+test('an all-responsive browser is reported healthy with each readyState', () => {
+  const text = formatDiagnosis(healthyProbe());
+  assert.match(text, /healthy/);
+  assert.match(text, /readyState=complete/);
+  assert.doesNotMatch(text, /--remote-debugging-port/);
+});
+
+test('a browser with no tabs points at new-tab creation, not a start mistake', () => {
+  const text = formatDiagnosis({ http: 'ok', browserString: 'Chrome/140', ws: 'ok', browser: 'ok', pages: [] });
+  assert.match(text, /no tabs/);
+  assert.doesNotMatch(text, /--remote-debugging-port/);
 });
